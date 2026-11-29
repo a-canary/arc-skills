@@ -10,7 +10,8 @@ const PATH = /(?:^|\s)(?:~|\.{1,2})?\/[\w.-]+\/|\b[\w-]+\.(?:ts|sh|md|json|py)\b
 // Id-shaped tokens are only candidates: the caller says which are real ids, so names like arc-webui pass.
 export const ID_SHAPE = /(?<![\w-])[a-z][a-z0-9]*-[a-z0-9]{2,8}(?:\.\d+)*(?![\w-])/g;
 // Operator format 2026-11-07: "[Design|Prototype|Deploy] {Recommendation headline}"; Task = a chore only the operator can do.
-export const KINDS = ["Design", "Prototype", "Deploy", "Task"] as const;
+// Post-mortem (owner 2026-11-29) = a high-level decision a lead already acted on: Keep or Change.
+export const KINDS = ["Design", "Prototype", "Deploy", "Task", "Post-mortem"] as const;
 const HEADLINE = new RegExp(`^\\[(?:${KINDS.join("|")})\\] \\S`);
 
 export function lintCard(title: string, body: string, isBead: (token: string) => boolean = () => false): string[] {
@@ -62,9 +63,14 @@ export function lintCard(title: string, body: string, isBead: (token: string) =>
   const adds = /^Operator adds: (.+)$/m.exec(after)?.[1]?.trim() ?? "";
   // owner 2026-11-29 (org-chart.md "Leads decide" item 3): a card only for these classes; a lead decides anything else with /counsel.
   // ponytail: the author names the class; a readability floor, not a guard. The operator still reads the card.
-  const CLASS = /^(?:account|key|access|money|irreversible|release|human-only|concerning|unsettled):\s+/i;
+  const CLASS = /^(?:account|key|access|money|irreversible|release|human-only|concerning|unsettled|post-mortem):\s+/i;
   if (adds.replace(CLASS, "").length < 20) err.push('"Operator adds:" line after </decide> is required: its class, then the judgement only the operator can add (20+ chars)');
-  else if (!CLASS.test(adds)) err.push('"Operator adds:" starts with its class and a colon (account, key, access, money, irreversible, release, human-only, concerning or unsettled; owner 2026-11-29, org-chart.md "Leads decide"). Anything else is no card: decide it with /counsel, a review or an experiment');
+  else if (!CLASS.test(adds)) err.push('"Operator adds:" starts with its class and a colon (account, key, access, money, irreversible, release, human-only, concerning, unsettled or post-mortem; owner 2026-11-29, org-chart.md "Leads decide"). Anything else is no card: decide it with /counsel, a review or an experiment');
+  // owner 2026-11-29: "Inbox should contain post-mortums with options keep or change decisions, keep it high level archetecture, strategy, and taste decisions only."
+  const pm = /^\[Post-mortem\]/.test(title);
+  if (pm !== /^post-mortem:/i.test(adds)) err.push('a [Post-mortem] title and the "post-mortem:" class go together (org-chart.md "Leads decide" 3d)');
+  if (pm && (opts.length !== 2 || !/^Keep\b/i.test(opts[0]?.title ?? "") || !/^Change\b/i.test(opts[1]?.title ?? "")))
+    err.push('post-mortem: exactly two options, "Keep ..." first (rec) then "Change ..."');
   const PROXY = /\bre-?(?:accept|approve|run)\b|\brun (?:this|the|it) (?:reviewed|approved|cleared)\b|\b(?:type|paste) (?:this|the|that) (?:line|command)\b|\b(?:type|paste) (?:it|this) for me\b/i;
   const all = [title, q, adds, ...opts.flatMap((o) => [o.title, o.body])].join("\n");
   if (PROXY.test(all)) err.push("meat-proxy card: running or re-approving reviewed work adds nothing; decide it yourself (changing a guard is a card, SKILL.md §0)");

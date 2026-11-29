@@ -35,8 +35,8 @@ test("slash word lists are not paths", () =>
 test("two questions in one card are rejected", () =>
   expect(lintCard("t", good.replace("container use?", "container use? And who pays?"))).toContain("<q>: one question only"));
 
-test("title needs [Design|Prototype|Deploy|Task] and no bead ids; context (Problem) is required", () => {
-  expect(lintCard("trading: deploy fixes", good).join(" ")).toContain("start with [Design|Prototype|Deploy|Task]");
+test("title needs [Design|Prototype|Deploy|Task|Post-mortem] and no bead ids; context (Problem) is required", () => {
+  expect(lintCard("trading: deploy fixes", good).join(" ")).toContain("start with [Design|Prototype|Deploy|Task|Post-mortem]");
   const real = new Set(["trading-qch2", "repos-vlqa", "repos-sim", "wb-pia", "arc-985.1"]), isBead = (t: string) => real.has(t);
   expect(lintCard("[Deploy] Run card trading-qch2 now", good, isBead).join(" ")).toContain("title: no bead ids (trading-qch2)");
   expect(lintCard("[Deploy] Read-only access for the bot", good)).toEqual([]);
@@ -104,4 +104,19 @@ test("root-run permission cards are refused unless they cross a hard line", () =
   for (const q of ["Which model can we use for agent-pub?", "How can we split the shards?", "Should the bot auto-approve reviews?", "What permission model should the hook use?", "Which go-ahead signal should the bot wait for?"])
     expect(lintCard("[Design] Keep Qwen", perm(q))).toEqual([]);
   expect(lintCard("[Design] Keep Qwen", good)).toEqual([]);
+});
+
+// owner 2026-11-29: post-mortem cards report a high-level decision already acted on; the operator keeps or changes it.
+const pm = good.replace("Operator adds: money: ", "Operator adds: post-mortem: ")
+  .replace('title="Qwen only (V100)"', 'title="Keep Qwen only"').replace('title="Keep Opus"', 'title="Change to Opus"');
+test("post-mortem card: Keep first, Change second, class and title together", () => {
+  expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", pm)).toEqual([]);
+  expect(lintCard("[Design] Moved agent-pub reviews to Qwen", pm).join(" ")).toContain("go together");
+  expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", good).join(" ")).toContain("go together");
+  const renamed = pm.replace('title="Keep Qwen only"', 'title="Use Qwen only"');
+  expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", renamed).join(" ")).toContain('"Keep ..." first');
+  const third = pm.replace("</decide>", '<option id="C" title="Revert">Back to the old setup. Loses the saving.</option></decide>');
+  expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", third).join(" ")).toContain("exactly two options");
+  const second = pm.replace('title="Change to Opus"', 'title="Revert to Opus"');
+  expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", second).join(" ")).toContain("exactly two options");
 });

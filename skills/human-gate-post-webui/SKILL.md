@@ -41,6 +41,9 @@ cannot settle. Unsure whether it is on the list? It is a card. Removing or
 weakening a gate or guard is a card (concerning). Taste, direction, design and
 passing a review gate are not cards: decide them with /counsel or a Defend
 review, then act; the operator watches the feed and the daily brief.
+After acting on a high-level architecture, strategy or taste decision (how a system or studio is built or run beyond one ticket, what a lead pursues or drops, how something public looks or reads), post one post-mortem card: `--kind post-mortem`,
+class `post-mortem:`, options Keep (rec) then Change. It never blocks and nobody waits on it; bug
+fixes, implementation details and routine ops get none; A decision that is also on the list above still gets its card before acting; a post-mortem never stands in for one. (owner 2026-11-29: "Inbox should contain post-mortums with options keep or change decisions, keep it high level archetecture, strategy, and taste decisions only.").
 
 ## 1. The latency test — is the gate cheaper than the wait?
 
@@ -80,7 +83,7 @@ Post with `decide.ts`. It builds the card, runs `lint-card.ts`, files the `human
 
 ```
 D=~/repos/arc-skills/skills/human-gate-post-webui/decide.ts
-bun $D ask --repo <repo> --kind design|prototype|deploy --title "<recommendation headline>" \
+bun $D ask --repo <repo> --kind design|prototype|deploy|post-mortem --title "<recommendation headline>" \
   --q "<one question>?" --context "<Problem: what is wrong, why now, one example>" \
   --adds "<class>: <the judgement only the operator adds>" \
   --opt "<rec title> | <gain>. <cost>." --opt "<title> | <gain>. <cost>." \
@@ -95,7 +98,7 @@ bun $D text --repo <repo> --kind design --title "<what you need>" --context "<Pr
 The first `--opt` is the recommendation (`rec="1"`). `--dry` prints the card without posting.
 
 **After posting, verify the card is visible before telling anyone it is up.** Run `bd -C <db> show <id>` with the db path explicit (e.g. `bd -C ~/repos/<repo> show <id>`), not a bare `bd show <id>`. Two bead databases can share a prefix; a bare `bd show` from ~/repos cannot see ~/repos/<repo>. **Confirm `LABELS: human` (or assignee a-canary) and NOT `decided`.** A card labelled `decided` with no `human` label is invisible to /inbox (repos-m1ft3: three trading PRs sat hidden tonight because of it). decide.ts now asserts this on post and exits non-zero if it fails.
-`--adds` is required on every card (repos-0f2e, operator 2026-11-16: "maximize my contribution per card"). It starts with the card's class and a colon: account, key, access, money, irreversible, release, human-only, concerning or unsettled (owner 2026-11-29; signing, filing, sudo, live orders, repo visibility and a new repo, seat or lead are human-only); the lint refuses any other. If nothing in it needs the operator, don't post the card: decide it yourself (changing a guard is a card, §0). The lint refuses meat-proxy cards (re-accept, re-approve, run the reviewed command, type this line).
+`--adds` is required on every card (repos-0f2e, operator 2026-11-16: "maximize my contribution per card"). It starts with the card's class and a colon: account, key, access, money, irreversible, release, human-only, concerning, unsettled or post-mortem (owner 2026-11-29; signing, filing, sudo, live orders, repo visibility and a new repo, seat or lead are human-only); the lint refuses any other. If nothing in it needs the operator, don't post the card: decide it yourself (changing a guard is a card, §0). The lint refuses meat-proxy cards (re-accept, re-approve, run the reviewed command, type this line).
 `--run` cards only for scripts that cross a `skills/deploy-agent/human-only.txt` line; everything else goes through a Lead grant (`deploy-run.ts --grant`, repos-jedj).
 Need a description, a path, an artifact, access? Use `text`: the operator accepts "Answer in note" and types it.
 
@@ -155,6 +158,8 @@ The developer's reply arrives async as a comment on the bead. `bun $D answers [-
 | `DECISION refresh` | un-deferred, `decided` | They pulled it back from the revisit list. Still relevant? Moot → close with the reason; else rewrite to current facts and swap `decided`→`human`. |
 | `DECISION skip` | still `human`, back of the queue | Nothing — they will see it again. Do not re-post it. |
 | `DECISION defer until +Nd` | `deferred`, keeps `human` | Nothing until it resurfaces. Leave it open. |
+
+A post-mortem's accept A (Keep) needs only `done`. Accept B (Change) means rework or undo the decision as the note says, then `done`.
 
 Remove `decided` once you have handled a decision. Or a fresh instruction arrives — you act on it *when it comes*, not by blocking now. A gate
 that stalled the agent until the human replied is a broken use of this skill
