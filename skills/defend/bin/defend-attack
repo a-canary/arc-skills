@@ -243,14 +243,52 @@ build_prompt() {
 
 # --- opus ---
 opus_prompt=$(build_prompt)
+local_cmd=${DEFEND_LOCAL_CMD:-""}
+local_reply=""
+local_err=""
+used_local=0
+
+local_err_file=$(mktemp /tmp/defend-local-err.XXXXXX)
+trap 'rm -f "$local_err_file"' EXIT
+
 if opus_reply=$(call_model "$op_cmd" "$opus_prompt"); then
   parse "$opus_reply" || die "Opus reply unreadable: $(printf '%s' "$opus_reply" | tail -n 20 | tr '\n' ' ')"
 else
-  # claude -p reports API errors on stdout; show the end of it instead of hiding the cause.
-  die "Opus command failed: $(printf '%s' "$opus_reply" | tail -c 300 | tr '\n' ' ')"
+  # Opus failed (API down, out of budget, timeout). Report why, then try local failover.
+  opus_failure=$(printf '%s' "$opus_reply" | tail -c 300 | tr '\n' ' ')
+  if [ -n "$local_cmd" ]; then
+    echo "Opus unavailable (${opus_failure}), falling back to local reviewer" >&2
+    if local_reply=$(call_model "$local_cmd" "$opus_prompt" 2>"$local_err_file"); then
+      local_err=$(cat "$local_err_file" 2>/dev/null)
+    else
+      local_err=$(cat "$local_err_file" 2>/dev/null)
+      die "Opus failed and local reviewer also failed. Opus: ${opus_failure} Local: ${local_err:-no error output}"
+    fi
+    parse "$local_reply" || die "Local reviewer reply unreadable. Output: $(printf '%s' "$local_reply" | tail -n 20 | tr '\n' ' ') Errors: ${local_err:-none}"
+    used_local=1
+  else
+    die "Opus command failed: ${opus_failure}"
+  fi
 fi
+
 [ -n "$parse_blocking" ] && echo "$parse_blocking"
 [ -n "$parse_notes" ] && echo "$parse_notes"
+
+if [ "$used_local" -eq 1 ]; then
+  # Stricter rules for local verdicts: only CLEAR for small diffs (< 10KB).
+  # A local CLEAR on a large diff is not trusted -> exit 2 (unavailable, retry when Opus is back).
+  diff_bytes=$(printf '%s\n' "$diff_text" | wc -c)
+  if [ "$parse_verdict" = CLEAR ] && [ "$diff_bytes" -lt 10240 ]; then
+    echo "VERDICT: CLEAR by=local (diff=${diff_bytes} bytes)"
+    exit 0
+  elif [ "$parse_verdict" = CLEAR ]; then
+    die "Local reviewer CLEARed a large diff (${diff_bytes} bytes); not trusted without Opus. Opus failure: ${opus_failure}"
+  else
+    echo "VERDICT: BLOCK by=local"
+    exit 1
+  fi
+fi
+
 if [ "$parse_verdict" = CLEAR ]; then
   echo "VERDICT: CLEAR by=opus"
   exit 0

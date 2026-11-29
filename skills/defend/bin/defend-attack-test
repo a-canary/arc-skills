@@ -167,6 +167,69 @@ seed c11 haiku.1 "$(printf 'C%s: PASS\n' 1 2 3 4 5 6)"; seed c11 opus.1 'VERDICT
   "$A" --diff "$T/plain.diff") > "$T/c11/out" 2>"$T/c11/err"
 check "c11 non-numeric JEV answer -> haiku" '[ "$(calls c11 haiku)" = 1 ] && grep -qx "Screener: haiku fails=0" "$T/c11/out"'
 
+# 12. local failover: Opus fails, local CLEAR on small diff -> exit 0, "VERDICT: CLEAR by=local"
+mkdir -p "$T/c12"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c12/opus"; chmod +x "$T/c12/opus"
+seed c12 local.1 'VERDICT: CLEAR'
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c12 jev" DEFEND_HAIKU_CMD="$T/stub $T/c12 haiku" DEFEND_OPUS_CMD="$T/c12/opus" DEFEND_LOCAL_CMD="$T/stub $T/c12 local" \
+  "$A" --diff "$T/plain.diff") > "$T/c12/out" 2>"$T/c12/err"; echo $? > "$T/c12/rc"
+check "c12 local CLEAR small diff: exit 0" '[ "$(rc c12)" = 0 ]'
+check "c12 local CLEAR: verdict line" 'tail -n1 "$T/c12/out" | grep -qx "VERDICT: CLEAR by=local (diff=[0-9]* bytes)"'
+check "c12 Opus failure cause reported" 'grep -q "API Error: out of budget" "$T/c12/err"'
+check "c12 local was called" '[ "$(calls c12 local)" = 1 ]'
+
+# 13. local failover: Opus fails, local CLEAR on large diff (>= 10KB) -> exit 2 (unavailable, not trusted)
+{ echo 'diff --git a/big.txt b/big.txt'; for i in $(seq 1 6000); do echo "+line $i padding padding padding"; done; } > "$T/c13-big.diff"
+mkdir -p "$T/c13"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c13/opus"; chmod +x "$T/c13/opus"
+seed c13 local.1 'VERDICT: CLEAR'
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c13 jev" DEFEND_HAIKU_CMD="$T/stub $T/c13 haiku" DEFEND_OPUS_CMD="$T/c13/opus" DEFEND_LOCAL_CMD="$T/stub $T/c13 local" \
+  "$A" --diff "$T/c13-big.diff") > "$T/c13/out" 2>"$T/c13/err"; echo $? > "$T/c13/rc"
+check "c13 local CLEAR large diff: exit 2" '[ "$(rc c13)" = 2 ]'
+check "c13 local CLEAR large diff: no verdict" '! grep -q "^VERDICT" "$T/c13/out"'
+check "c13 local CLEAR large diff: reports Opus cause" 'grep -q "API Error: out of budget" "$T/c13/err"'
+
+# 14. local failover: Opus fails, local BLOCK -> exit 1
+mkdir -p "$T/c14"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c14/opus"; chmod +x "$T/c14/opus"
+seed c14 local.1 $'Blocking: local found an issue\nVERDICT: BLOCK'
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c14 jev" DEFEND_HAIKU_CMD="$T/stub $T/c14 haiku" DEFEND_OPUS_CMD="$T/c14/opus" DEFEND_LOCAL_CMD="$T/stub $T/c14 local" \
+  "$A" --diff "$T/plain.diff") > "$T/c14/out" 2>"$T/c14/err"; echo $? > "$T/c14/rc"
+check "c14 local BLOCK: exit 1" '[ "$(rc c14)" = 1 ]'
+check "c14 local BLOCK: verdict line" 'tail -n1 "$T/c14/out" | grep -qx "VERDICT: BLOCK by=local"'
+check "c14 local BLOCK: blocking line listed" 'grep -q "^Blocking: local found an issue" "$T/c14/out"'
+
+# 15. local failover: Opus fails, local also fails -> exit 2
+mkdir -p "$T/c15"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c15/opus"; chmod +x "$T/c15/opus"
+printf '#!/bin/bash\ncat > /dev/null; echo "local model error" >&2; exit 1\n' > "$T/c15/local"; chmod +x "$T/c15/local"
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c15 jev" DEFEND_HAIKU_CMD="$T/stub $T/c15 haiku" DEFEND_OPUS_CMD="$T/c15/opus" DEFEND_LOCAL_CMD="$T/c15/local" \
+  "$A" --diff "$T/plain.diff") > "$T/c15/out" 2>"$T/c15/err"; echo $? > "$T/c15/rc"
+check "c15 both fail: exit 2" '[ "$(rc c15)" = 2 ]'
+check "c15 both fail: no verdict" '! grep -q "^VERDICT" "$T/c15/out"'
+check "c15 both fail: both causes reported" 'grep -q "Opus: API Error: out of budget" "$T/c15/err" && grep -q "Local: local model error" "$T/c15/err"'
+
+# 16. local failover: Opus fails, no local command -> exit 2 (fail-closed)
+mkdir -p "$T/c16"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c16/opus"; chmod +x "$T/c16/opus"
+(cd "$T/repo" && env -u DEFEND_LOCAL_CMD DEFEND_JEV_CMD="$T/stub $T/c16 jev" DEFEND_HAIKU_CMD="$T/stub $T/c16 haiku" DEFEND_OPUS_CMD="$T/c16/opus" \
+  "$A" --diff "$T/plain.diff") > "$T/c16/out" 2>"$T/c16/err"; echo $? > "$T/c16/rc"
+check "c16 no local cmd: exit 2" '[ "$(rc c16)" = 2 ]'
+check "c16 no local cmd: no verdict" '! grep -q "^VERDICT" "$T/c16/out"'
+check "c16 no local cmd: Opus cause reported" 'grep -q "Opus command failed: API Error: out of budget" "$T/c16/err"'
+
+# 17. local failover: Opus fails, local reply unreadable -> exit 2
+mkdir -p "$T/c17"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: out of budget"; exit 1\n' > "$T/c17/opus"; chmod +x "$T/c17/opus"
+seed c17 local.1 'not a valid verdict'
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c17 jev" DEFEND_HAIKU_CMD="$T/stub $T/c17 haiku" DEFEND_OPUS_CMD="$T/c17/opus" DEFEND_LOCAL_CMD="$T/stub $T/c17 local" \
+  "$A" --diff "$T/plain.diff") > "$T/c17/out" 2>"$T/c17/err"; echo $? > "$T/c17/rc"
+check "c17 local unreadable: exit 2" '[ "$(rc c17)" = 2 ]'
+check "c17 local unreadable: no verdict" '! grep -q "^VERDICT" "$T/c17/out"'
+check "c17 local unreadable: output shown" 'grep -q "not a valid verdict" "$T/c17/err"'
+
+# 18. local failover: Opus succeeds -> local is never called
+mkdir -p "$T/c18"; seed c18 opus.1 'VERDICT: CLEAR'
+(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c18 jev" DEFEND_HAIKU_CMD="$T/stub $T/c18 haiku" DEFEND_OPUS_CMD="$T/stub $T/c18 opus" DEFEND_LOCAL_CMD="$T/stub $T/c18 local" \
+  "$A" --diff "$T/plain.diff") > "$T/c18/out" 2>"$T/c18/err"; echo $? > "$T/c18/rc"
+check "c18 Opus succeeds: exit 0" '[ "$(rc c18)" = 0 ]'
+check "c18 Opus succeeds: verdict by=opus" 'tail -n1 "$T/c18/out" | grep -qx "VERDICT: CLEAR by=opus"'
+check "c18 Opus succeeds: local not called" '[ "$(calls c18 local)" = 0 ]'
+
 echo "defend-attack-test: $ok ok, $bad failed"
 [ "$bad" = 0 ] && echo "defend-attack-test: PASS"
 [ "$bad" = 0 ]
