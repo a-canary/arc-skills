@@ -7,7 +7,20 @@ trap 'command rm -r "$T"' EXIT
 [ -x "$R" ] || { echo "not executable: $R"; exit 1; }
 
 # Stub gh reads HEAD and body from env vars (set per test case).
-export BODY='Rollback: git revert' STUB_HEAD=$HEAD
+export BODY=$'Rollback: git revert\nGate: test-gate-001' STUB_HEAD=$HEAD
+
+# Stub bd: test-gate-001 is closed; test-gate-open is open.
+cat > "$T/bd" <<'EOF'
+#!/bin/bash
+if [ "$1" = show ]; then
+  case "$2" in
+    test-gate-001) echo "✓ test-gate-001 closed" ;;
+    test-gate-open) echo "○ test-gate-open open" ;;
+    *) echo "not found" >&2; exit 1 ;;
+  esac
+fi
+EOF
+chmod +x "$T/bd"
 cat > "$T/gh" <<'EOF'
 #!/bin/bash
 if [ "$1" = api ] && [[ $2 == */contents/bench/CHAMPION* ]]; then   # champion lookup at a ref
@@ -39,18 +52,28 @@ t fail CLEAR 7 abcdef0
 t fail MAYBE 7 abcdef0 "x"
 t fail CLEAR 7 zzzzzzz "bad hex"
 
+# Gate bead checks (CLEAR only): PR must reference a closed gate bead
+BODY=$'Rollback: git revert\nGate: test-gate-001'
+t "state=success" CLEAR 7 abcdef0 "all good"   # closed gate: passes
+BODY=$'Rollback: git revert\nGate: test-gate-open'
+t fail CLEAR 7 abcdef0 "open gate"   # open gate: refused
+BODY=$'Rollback: git revert'
+t fail CLEAR 7 abcdef0 "no gate line"   # missing Gate: line: refused
+BODY=$'just text'
+t "state=failure" BLOCK 7 abcdef0 "nope"   # BLOCK does not need a gate
+
 # Rollback plan checks (CLEAR only)
-BODY="no rollback here"
+BODY=$'no rollback here\nGate: test-gate-001'
 t fail CLEAR 7 abcdef0 "all good"
-BODY="just text"
-t "state=failure" BLOCK 7 abcdef0 "nope"
+BODY=$'Rollback: git revert\nGate: test-gate-001'
+t "state=success" CLEAR 7 abcdef0 "ok"
 
 # Merge-gate checks (need actual git repo)
 MG=$(mktemp -d); trap 'command rm -r "$T" "$MG"' EXIT
 git -C "$MG" init -q 2>/dev/null; git -C "$MG" config user.email t@t; git -C "$MG" config user.name t
 git -C "$MG" commit --allow-empty -q -m init
 MGHEAD=$(git -C "$MG" rev-parse --short=7 HEAD)
-export BODY='Rollback: git revert'
+export BODY=$'Rollback: git revert\nGate: test-gate-001'
 
 # No merge-gate.sh → skips, posts success
 STUB_HEAD=$(git -C "$MG" rev-parse HEAD)
@@ -127,7 +150,7 @@ export STUB_REPOS="$FA/o/r.git $FA/w"; STUB_HEAD=$(git -C "$FA/w" rev-parse HEAD
 
 # NEXT-COMMAND: a CLEAR must print the exact merge command(s); a BLOCK must print none (repos-kbefs).
 unset STUB_REPOS STUB_CHAMP STUB_BASE
-next() { local verdict=$1; shift; STUB_HEAD=$HEAD BODY='Rollback: git revert' "$R" "$verdict" "$@" 2>/dev/null; }
+next() { local verdict=$1; shift; STUB_HEAD=$HEAD BODY=$'Rollback: git revert\nGate: test-gate-001' "$R" "$verdict" "$@" 2>/dev/null; }
 out=$(next CLEAR 7 "${HEAD:0:7}" "ok")
 # an absolute path, not the bare name: an unset $self would print /defended-merge and still match a loose grep
 if grep -qE "(^| )/[^ ]+/defended-merge 7 -R o/r" <<<"$out"; then ok=$((ok+1)); else bad=$((bad+1)); echo "FAIL next: CLEAR does not print an absolute defended-merge command (got: $out)"; fi
