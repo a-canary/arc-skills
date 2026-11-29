@@ -248,26 +248,26 @@ local_reply=""
 local_err=""
 used_local=0
 
+local_err_file=$(mktemp /tmp/defend-local-err.XXXXXX)
+trap 'rm -f "$local_err_file"' EXIT
+
 if opus_reply=$(call_model "$op_cmd" "$opus_prompt"); then
   parse "$opus_reply" || die "Opus reply unreadable: $(printf '%s' "$opus_reply" | tail -n 20 | tr '\n' ' ')"
 else
-  # Opus failed (API down, out of budget, timeout). Try local failover.
+  # Opus failed (API down, out of budget, timeout). Report why, then try local failover.
+  opus_failure=$(printf '%s' "$opus_reply" | tail -c 300 | tr '\n' ' ')
   if [ -n "$local_cmd" ]; then
-    echo "Opus unavailable, falling back to local reviewer" >&2
-    # Capture local stderr separately so we can report it if parse fails.
-    if local_reply=$(call_model "$local_cmd" "$opus_prompt" 2>/tmp/defend-local-err.$$); then
-      local_err=$(cat /tmp/defend-local-err.$$ 2>/dev/null)
+    echo "Opus unavailable (${opus_failure}), falling back to local reviewer" >&2
+    if local_reply=$(call_model "$local_cmd" "$opus_prompt" 2>"$local_err_file"); then
+      local_err=$(cat "$local_err_file" 2>/dev/null)
     else
-      local_err=$(cat /tmp/defend-local-err.$$ 2>/dev/null)
-      rm -f /tmp/defend-local-err.$$
-      die "Opus failed and local reviewer also failed.\nOpus: $(printf '%s' "$opus_reply" | tail -c 300 | tr '\n' ' ')\nLocal: ${local_err:-no error output}"
+      local_err=$(cat "$local_err_file" 2>/dev/null)
+      die "Opus failed and local reviewer also failed.\nOpus: ${opus_failure}\nLocal: ${local_err:-no error output}"
     fi
-    rm -f /tmp/defend-local-err.$$
     parse "$local_reply" || die "Local reviewer reply unreadable.\nOutput: $(printf '%s' "$local_reply" | tail -n 20 | tr '\n' ' ')\nErrors: ${local_err:-none}"
     used_local=1
   else
-    # claude -p reports API errors on stdout; show the end of it instead of hiding the cause.
-    die "Opus command failed: $(printf '%s' "$opus_reply" | tail -c 300 | tr '\n' ' ')"
+    die "Opus command failed: ${opus_failure}"
   fi
 fi
 
