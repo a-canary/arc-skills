@@ -5,7 +5,7 @@ import { lintCard } from "./lint-card.ts";
 
 const good = `<decide><q>Which model may the agent-pub container use?</q><context>agent-pub moves into a rootless container whose only network path is the lane proxy.</context><option id="A" rec="1" title="Qwen only (V100)">No Claude spend, nothing secret in the container. Weaker reviews on hard diffs.</option><option id="B" title="Keep Opus">Reviews keep today's quality. Costs Claude budget and a credential in the container.</option></decide>
 
-Operator adds: whether a weaker reviewer is worth keeping a credential out of the container.
+Operator adds: money: whether a weaker reviewer is worth keeping a credential out of the container.
 Evidence: tick.sh:12 defaults MODEL=claude-opus-5-5 (paths and SHAs are fine down here)`;
 
 test("skill example passes", () => expect(lintCard("[Design] Keep Qwen in the agent-pub container", good)).toEqual([]));
@@ -58,6 +58,18 @@ test("a card must say what the operator's judgement adds", () => {
   expect(lintCard("[Design] Keep Qwen", inside).join(" ")).toContain("Operator adds:");
 });
 
+// owner 2026-11-29: a card only for a class on org-chart.md "Leads decide"; taste and direction are a lead's to decide.
+test("Operator adds names a class on the list", () => {
+  const taste = good.replace("Operator adds: money: ", "Operator adds: taste: ");
+  expect(lintCard("[Design] Keep Qwen", taste).join(" ")).toContain("starts with its class");
+  for (const c of ["account", "key", "access", "irreversible", "release", "human-only", "concerning", "unsettled"])
+    expect(lintCard("[Design] Keep Qwen", good.replace("Operator adds: money: ", `Operator adds: ${c}: `))).toEqual([]);
+  expect(lintCard("[Design] Keep Qwen", good.replace("Operator adds: money: ", "Operator adds: Money: "))).toEqual([]);
+  // a class word that only opens a phrase is no class; the 20-char floor counts the judgement, not the label
+  expect(lintCard("[Design] Keep Qwen", good.replace("Operator adds: money: ", "Operator adds: release notes tone: ")).join(" ")).toContain("starts with its class");
+  expect(lintCard("[Design] Keep Qwen", good.replace(/^Operator adds:.*$/m, "Operator adds: unsettled: which one?")).join(" ")).toContain("is required");
+});
+
 test("meat-proxy cards are refused", () => {
   const cases: [string, string][] = [
     ["[Deploy] Re-accept the live pull", good],
@@ -74,13 +86,19 @@ test("a Run card with real judgement passes", () =>
   expect(lintCard("[Deploy] Run the drop-folder installer", good.replace('title="Qwen only (V100)"', 'title="Run the installer"'))).toEqual([]));
 
 // repos-jedj (operator 2026-11-16 23:10Z): "cards be for taste, not for permissions". A Lead grants permission
-// (deploy-run --grant after a review CLEAR); a permission card passes only when it names an operator hard line.
-test("permission-only cards are refused, hard-line ones pass", () => {
-  const perm = (q: string, adds = "whether the agents may touch the shared box at all tonight, with access to its public mission choices.") =>
+// (deploy-run --grant after a review CLEAR). Since the owner's 2026-11-29 ruling that leg covers root runs only: a root-run
+// card passes only when it names an operator hard line, and any other permission card passes on its item-3 class.
+test("root-run permission cards are refused unless they cross a hard line", () => {
+  const perm = (q: string, adds = "access: whether the agents may touch the shared box at all tonight, with access to its public mission choices.") =>
     good.replace("Which model may the agent-pub container use?", q).replace(/^Operator adds:.*$/m, `Operator adds: ${adds}`);
-  for (const q of ["May I run the job-drop fix as root?", "OK to restart the proxy?", "Can I install the hook now?", "Do I have permission to pull main?", "Will you approve the root script?"])
+  for (const q of ["May I run the job-drop fix as root?", "Will you approve the root script?"])
     expect(lintCard("[Deploy] Run the fix", perm(q)).join(" ")).toContain("permission-only");
-  for (const adds of ["whether to spend $40 of vast credit this week.", "whether the repo goes public.", "whether to place the live order before the open."])
+  // the class is the author's word, read by the operator (owner 2026-11-29)
+  for (const q of ["May I create the vast account tonight?", "Can I get a key for the search API?", "OK to restart the proxy?", "Do I have permission to pull main?"])
+    expect(lintCard("[Deploy] Run the fix", perm(q))).toEqual([]);
+  // the class label alone names no hard line for a root run
+  expect(lintCard("[Deploy] Run the fix", perm("May I run the job-drop fix as root?", "money: whether the agents may touch the shared box at all tonight.")).join(" ")).toContain("permission-only");
+  for (const adds of ["money: whether to spend $40 of vast credit this week.", "release: whether the repo goes public.", "money: whether to place the live order before the open."])
     expect(lintCard("[Deploy] Run the fix", perm("May I run the job-drop fix as root?", adds))).toEqual([]);
   expect(lintCard("[Deploy] Run the fix", perm("May I spend $40 of vast credit on this run?"))).toEqual([]);
   for (const q of ["Which model can we use for agent-pub?", "How can we split the shards?", "Should the bot auto-approve reviews?", "What permission model should the hook use?", "Which go-ahead signal should the bot wait for?"])
