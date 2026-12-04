@@ -304,7 +304,7 @@ Operator rule 2026-12-04. Every repo and every agent keeps a changelog; every ag
 
 - **Every change gets one line in `changelog.jsonl` with a ready undo command**, written before or right after the change, never later: `bun ~/vault/director/agent-logs/agentlog.ts add --agent <seat> --what "..." --undo "..." [--ref <bead/PR>]`.
 - Repo changes (code, config, docs) → the repo root's `changelog.jsonl`, committed in the change's PR, with undo `gh pr revert <N> -R <owner/repo>` (it finds the real merge or squash commit; the entry never needs its own hash). A direct commit with no PR: append the entry in the next commit, with `git revert --no-edit <sha>`. Add `changelog.jsonl merge=union` to the repo's `.gitattributes` so parallel PRs never conflict on it. Host, service, cron, vault, PR and merge changes → `~/vault/agents/<seat>/changelog.jsonl`, with the exact revert command.
-- No undo possible → `--undo "IRREVERSIBLE: <why>"`. While waiting on the operator, an agent proceeds on its own judgement when a step is low-risk or reversible (has a ready undo); a step that is both high-risk and irreversible waits for the operator. This does not lift any hard line, human gate or required merge check.
+- No undo possible → `--undo "IRREVERSIBLE: <why>"`; whether the step may run is decided by **Do not wait for a human** above, unchanged. The `undo` field is a record for a human or agent to read and judge, never something a tool runs automatically.
 - **Keep `~/vault/agents/<seat>/journal.md` at 10 KB or less.** Short dated lines when something changes (no "all clear" ticks). Over 10 KB → compact at once: old entries fold into a `## Summary` at the top.
 - Spec: `~/vault/director/agent-logs/LOGS.md`. Checker: `bun ~/vault/director/agent-logs/agentlog.ts check`.
 
