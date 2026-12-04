@@ -298,6 +298,16 @@ Operator rule 2026-11-03. Recall at task start; bank before stop or the next tas
 - **Silent.** Banking and recall are internal agent bookkeeping: never mention `ke`/`bd` banking, recall, or `learn-none` in replies to the user. Bead ids the user must act on (e.g. a /decide card) are still reported.
 - Enforced by `bin/learn-recall.sh`: on UserPromptSubmit it prints a one-line recall reminder; on Stop it blocks once when a turn with 5+ tool calls or any edit ran none of `ke learn`, `bd remember`, `bd create` or `: learn-none`.
 
+## Changelog + journal
+
+Operator rule 2026-12-04. Every repo and every agent keeps a changelog; every agent keeps a journal.
+
+- **Every change gets one line in `changelog.jsonl` with a ready undo command**, written before or right after the change, never later: `bun ~/vault/director/agent-logs/agentlog.ts add --agent <seat> --what "..." --undo "..." [--ref <bead/PR>]`.
+- Repo changes (code, config, docs) → the repo root's `changelog.jsonl`, committed in the change's PR, with undo `gh pr revert <N> -R <owner/repo>` (it finds the real merge or squash commit; the entry never needs its own hash). A direct commit with no PR: append the entry in the next commit, with `git revert --no-edit <sha>`. Add `changelog.jsonl merge=union` to the repo's `.gitattributes` so parallel PRs never conflict on it. Host, service, cron, vault, PR and merge changes → `~/vault/agents/<seat>/changelog.jsonl`, with the exact revert command.
+- No undo possible → `--undo "IRREVERSIBLE: <why>"`; whether the step may run is decided by **Do not wait for a human** above, unchanged. The `undo` field is a record for a human or agent to read and judge, never something a tool runs automatically.
+- **Keep `~/vault/agents/<seat>/journal.md` at 10 KB or less.** Short dated lines when something changes (no "all clear" ticks). Over 10 KB → compact at once: old entries fold into a `## Summary` at the top.
+- Spec: `~/vault/director/agent-logs/LOGS.md`. Checker: `bun ~/vault/director/agent-logs/agentlog.ts check`.
+
 ## Workbench Request Protocol
 
 Private workspace agents (aaron's estate) requesting new tools or skill
