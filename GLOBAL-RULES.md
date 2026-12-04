@@ -303,8 +303,8 @@ Operator rule 2026-11-03. Recall at task start; bank before stop or the next tas
 Operator rule 2026-12-04. Every repo and every agent keeps a changelog; every agent keeps a journal.
 
 - **Every change gets one line in `changelog.jsonl` with a ready undo command**, written before or right after the change, never later: `bun ~/vault/director/agent-logs/agentlog.ts add --agent <seat> --what "..." --undo "..." [--ref <bead/PR>]`.
-- Repo changes (code, config, docs) → the repo root's `changelog.jsonl`, committed with the change. Host, service, cron, vault, PR and merge changes → `~/vault/agents/<seat>/changelog.jsonl`.
-- No undo possible → `--undo "IRREVERSIBLE: <why>"`, and the step waits for the operator. Everything with a ready undo may proceed on the agent's own judgement.
+- Repo changes (code, config, docs) → the repo root's `changelog.jsonl`, committed with the change. The entry cannot hold its own commit hash, so its undo finds the commit by subject: `git revert --no-edit $(git log -1 --format=%H --fixed-strings --grep '<exact commit subject>')` (squash-merged PR: grep the PR title, which becomes the subject). Host, service, cron, vault, PR and merge changes → `~/vault/agents/<seat>/changelog.jsonl`, with the exact revert command.
+- No undo possible → `--undo "IRREVERSIBLE: <why>"`. While waiting on the operator, an agent may go ahead on its own judgement with a low-risk or reversible step that has a ready undo; a high-risk step with no undo waits. This does not lift any hard line, human gate or required merge check.
 - **Keep `~/vault/agents/<seat>/journal.md` at 10 KB or less.** Short dated lines when something changes (no "all clear" ticks). Over 10 KB → compact at once: old entries fold into a `## Summary` at the top.
 - Spec: `~/vault/director/agent-logs/LOGS.md`. Checker: `bun ~/vault/director/agent-logs/agentlog.ts check`.
 
