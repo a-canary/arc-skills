@@ -10,7 +10,8 @@ const PATH = /(?:^|\s)(?:~|\.{1,2})?\/[\w.-]+\/|\b[\w-]+\.(?:ts|sh|md|json|py)\b
 // Id-shaped tokens are only candidates: the caller says which are real ids, so names like arc-webui pass.
 export const ID_SHAPE = /(?<![\w-])[a-z][a-z0-9]*-[a-z0-9]{2,8}(?:\.\d+)*(?![\w-])/g;
 // Operator format 2026-11-07: "[Design|Prototype|Deploy] {Recommendation headline}"; Task = a chore only the operator can do.
-export const KINDS = ["Design", "Prototype", "Deploy", "Task"] as const;
+// Post-mortem (owner 2026-11-29) = a high-level decision a lead already acted on: Keep or Change.
+export const KINDS = ["Design", "Prototype", "Deploy", "Task", "Post-mortem"] as const;
 const HEADLINE = new RegExp(`^\\[(?:${KINDS.join("|")})\\] \\S`);
 
 export function lintCard(title: string, body: string, isBead: (token: string) => boolean = () => false): string[] {
@@ -60,17 +61,28 @@ export function lintCard(title: string, body: string, isBead: (token: string) =>
   // repos-0f2e (operator 2026-11-16): each card names the judgement only the operator adds; running or re-approving reviewed work is not one.
   const after = body.slice(e + 9);
   const adds = /^Operator adds: (.+)$/m.exec(after)?.[1]?.trim() ?? "";
-  if (adds.length < 20) err.push('"Operator adds:" line after </decide> is required: the judgement only the operator can add (direction, taste, risk, money, policy)');
+  // owner 2026-11-29 (org-chart.md "Leads decide" item 3): a card only for these classes; a lead decides anything else with /counsel.
+  // ponytail: the author names the class; a readability floor, not a guard. The operator still reads the card.
+  const CLASS = /^(?:account|key|access|money|irreversible|release|human-only|concerning|unsettled|post-mortem):\s+/i;
+  if (adds.replace(CLASS, "").length < 20) err.push('"Operator adds:" line after </decide> is required: its class, then the judgement only the operator can add (20+ chars)');
+  else if (!CLASS.test(adds)) err.push('"Operator adds:" starts with its class and a colon (account, key, access, money, irreversible, release, human-only, concerning, unsettled or post-mortem; owner 2026-11-29, org-chart.md "Leads decide"). Anything else is no card: decide it with /counsel, a review or an experiment');
+  // owner 2026-11-29: "Inbox should contain post-mortums with options keep or change decisions, keep it high level archetecture, strategy, and taste decisions only."
+  const pm = /^\[Post-mortem\]/.test(title);
+  if (pm !== /^post-mortem:/i.test(adds)) err.push('a [Post-mortem] title and the "post-mortem:" class go together (org-chart.md "Leads decide" 3d)');
+  if (pm && (opts.length !== 2 || !/^Keep\b/i.test(opts[0]?.title ?? "") || !/^Change\b/i.test(opts[1]?.title ?? "")))
+    err.push('post-mortem: exactly two options, "Keep ..." first (rec) then "Change ..."');
   const PROXY = /\bre-?(?:accept|approve|run)\b|\brun (?:this|the|it) (?:reviewed|approved|cleared)\b|\b(?:type|paste) (?:this|the|that) (?:line|command)\b|\b(?:type|paste) (?:it|this) for me\b/i;
   const all = [title, q, adds, ...opts.flatMap((o) => [o.title, o.body])].join("\n");
-  if (PROXY.test(all)) err.push("meat-proxy card: running or re-approving reviewed work adds nothing; fix the guard so the reviewed path runs by itself");
-  // repos-jedj (operator 2026-11-16 23:10Z): cards are for taste, not permissions; a Lead grants permission after a review CLEAR.
-  // Hard lines (money, live orders, force push, visibility/access, deletion, rules/missions) stay with the operator.
-  // Anchored at the question's start: "Which model can we use?" or "Should the bot auto-approve?" are taste questions.
+  if (PROXY.test(all)) err.push("meat-proxy card: running or re-approving reviewed work adds nothing; decide it yourself (changing a guard is a card, SKILL.md §0)");
+  // owner 2026-11-29: a permission card names its item-3 class like any card (checked above), so an account, key or access ask passes.
+  // repos-jedj (operator 2026-11-16 23:10Z) keeps one leg: a reviewed root run is a Lead's grant (deploy-run --grant after a review
+  // CLEAR) unless it also crosses a hard line (money, live orders, force push, visibility/access, deletion, rules/missions).
+  // Anchored at the question's start: "Which model can we use?" or "Should the bot auto-approve?" ask no permission.
   const ASKS_PERMISSION = /^(?:may|can|could) (?:i|we)\b|^(?:is it )?ok(?:ay)? (?:to|if)\b|^(?:will|would|do|can) you approve\b|^(?:do|does|can) (?:i|we) (?:have|get) (?:permission|the go-ahead)\b/i;
   // ponytail: a readability lint, not a guard: an author can still name a hard line falsely, and the operator reads the card.
   const HARD_LINE = /\$\d|\b(?:money|spend\w*|live orders?|force[- ]push\w*|(?:goes|go|make \w+) public|repo (?:visibility|access|deletion)|delete the repo|global-rules|choices\.md|mission change)\b/i;
-  if (ASKS_PERMISSION.test(q) && !HARD_LINE.test(`${q}\n${adds}`)) err.push("permission-only card: a Lead grants it (deploy-run --grant after a review CLEAR); a card carries direction, taste, priority or money");
+  if (ASKS_PERMISSION.test(q) && /\b(?:as root|root script)\b/i.test(q) && !HARD_LINE.test(`${q}\n${adds.replace(CLASS, "")}`))
+    err.push("permission-only card: a Lead grants a reviewed root run (deploy-run --grant after a review CLEAR); a root step on human-only.txt goes as a --run card (SKILL.md §2)");
   return err;
 }
 
