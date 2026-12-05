@@ -32,6 +32,29 @@ test("decide refuses a --run card whose script a Lead can grant, and names the g
   expect(r.stderr + r.stdout).toMatch(/deploy-run[^\n]*--grant/);
 });
 
+test("a lane-approve script is accepted by --run (the operator's own act)", () => {
+  // repos-vwdyf: lane-approve/revoke rows are human-only; the operator's --run card is the only door.
+  const r = ask(script("lane-approve.sh", "#!/bin/bash\n# undo: cards/operator-unlocks-2026-12-05-revoke.sh\nsqlite3 $L \"INSERT INTO issue_events (issue_id, agent, kind, payload_md) VALUES ('repos-dw82e', 'operator', 'note', 'lane-approve /home/aaron/60s');\"\n"));
+  expect(r.stderr + r.stdout).not.toMatch(/--grant/);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toMatch(/^Run: \S+ sha256: [0-9a-f]{64}$/m);
+});
+
+test("decide --run accepts the hardened operator-unlocks script", () => {
+  // the acceptance criterion, end to end: the cards/ script itself goes through the card path
+  const hardened = join(import.meta.dir, "..", "..", "cards", "operator-unlocks-2026-12-05.sh");
+  const r = spawnSync("bun", [decide, "ask", "--kind", "deploy", "--title", "Approve the lane-approve rows",
+    "--q", "Approve the lane-approve rows that free root today?",
+    "--opt", "Run the unlock script | rows land; undo script beside it",
+    "--opt", "Not now | rows stay off",
+    "--adds", "whether the operator writes the lane-approve rows that free root today",
+    "--context", "Root is full; the operator's moves need the lane-approve rows written.",
+    "--run", hardened, "--dry"], { encoding: "utf8" });
+  expect(r.stderr + r.stdout).not.toMatch(/--grant/);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toMatch(/^Run: \S+ sha256: [0-9a-f]{64}$/m);
+});
+
 test("decide still accepts a --run card whose script crosses a hard line", () => {
   const r = ask(script("hard.sh", "#!/bin/bash\n# undo: none\ngit push --force origin main\n"));
   expect(r.stderr + r.stdout).not.toMatch(/--grant/);

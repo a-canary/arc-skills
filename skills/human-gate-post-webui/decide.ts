@@ -15,7 +15,8 @@ import { ID_SHAPE, KINDS, lintCard } from "./lint-card";
 const REPOS = join(homedir(), "repos");
 export const QUEUE_DIR = join(homedir(), "vault", "director", "deploy-queue");
 
-const HUMAN_ONLY = join(import.meta.dir, "..", "deploy-agent", "human-only.txt");
+// The one list, shared with deploy-run.ts (same file, read on both paths): a script that crosses it needs an operator card.
+export const HUMAN_ONLY = join(import.meta.dir, "..", "deploy-agent", "human-only.txt");
 // First human-only.txt pattern the script text matches, else undefined. Shared with deploy-run grantRun.
 export function humanOnlyHit(text: string, fileText: string): string | undefined {
   return fileText.split("\n").filter((l) => l.trim()).find((l) => new RegExp(l).test(text));

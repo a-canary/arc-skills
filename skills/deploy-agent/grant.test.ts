@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Deps, main } from "./deploy-run";
+import { type Deps, main, realDeps } from "./deploy-run";
+import { HUMAN_ONLY } from "../human-gate-post-webui/decide";
 
 // repos-jedj part 1: a Lead grants a run without a card. deploy-run itself has an independent model review the
 // exact script bytes (Deps.review) and runs only on CLEAR. Scripts naming anything still reserved for the operator
@@ -92,6 +93,23 @@ test("human-only scripts stay card-only: refused before review", () => {
     expect(calls.review).toEqual([]);
     expect(calls.exec).toEqual([]);
   }
+});
+
+test("a lane-approve/lane-revoke script is refused by the grant path, before review", () => {
+  // repos-vwdyf: lane-approve/revoke writes are the operator's own act (human-only.txt); a Lead never grants them.
+  for (const line of [
+    'sqlite3 "$L" "INSERT INTO issue_events (issue_id, agent, kind, payload_md) VALUES (\'repos-dw82e\', \'operator\', \'note\', \'lane-approve /home/aaron/60s\');"',
+    'sqlite3 "$L" "INSERT INTO issue_events (issue_id, agent, kind, payload_md) VALUES (\'repos-89ta\', \'operator\', \'note\', \'lane-revoke /home/aaron/.claude/projects\');"',
+  ]) {
+    const { d, calls } = setup(GOOD + line + "\n");
+    expect(run(d, "--grant", "agents-lead", "--script", P)).toBe(3);
+    expect(calls.review).toEqual([]);
+    expect(calls.exec).toEqual([]);
+  }
+});
+
+test("decision and grant paths read the same human-only list", () => {
+  expect(realDeps().humanOnlyFile).toBe(HUMAN_ONLY);
 });
 
 test("existing fences and the undo line still apply on the grant path", () => {

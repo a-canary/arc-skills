@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { humanOnlyHit, parseDecision, RUN_TITLE, repoDir } from "../human-gate-post-webui/decide";
+import { HUMAN_ONLY, humanOnlyHit, parseDecision, RUN_TITLE, repoDir } from "../human-gate-post-webui/decide";
 
 export const QUEUE = join(homedir(), "vault", "director", "deploy-queue");
 const FENCES = join(dirname(import.meta.path), "fences.txt");
@@ -58,7 +58,7 @@ export const realDeps = (): Deps => ({
   readFile: (p) => readFileSync(p, "utf8"),
   queueDir: QUEUE,
   fencesFile: FENCES,
-  humanOnlyFile: join(dirname(import.meta.path), "human-only.txt"),
+  humanOnlyFile: HUMAN_ONLY,
   exec: (p, asUser) => Bun.spawnSync(execArgv(p, asUser), { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).exitCode ?? 1,
   logChange: (line) => {
     const wk = Bun.spawnSync(["date", "-u", "+%G-W%V"]).stdout.toString().trim();
