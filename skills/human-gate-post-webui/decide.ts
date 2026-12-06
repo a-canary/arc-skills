@@ -3,6 +3,8 @@
 //   bun decide.ts ask  --title T --q "…?" --opt "Title | gain, cost" --opt … [common]   first --opt is the recommendation
 //   bun decide.ts task --title T --do "rotate the M1 password" [common]                   → "Will you … today?" Done / Not now
 //   bun decide.ts text --title T --q "Which repo holds the spec?" --default "skip the spec check" [common]  → typed answer in the reply note
+//   bun decide.ts ask --kind post-mortem --title T --opt "Keep … | …" --opt "Change … | …" --adds "post-mortem: …"   after acting on a
+//       high-level architecture, strategy or taste call (owner 2026-11-29); never --blocks, nobody waits on it
 //   bun decide.ts answers [--repo R] [--json]                                              answered cards, one line each
 //   bun decide.ts done <id> --reason "what you did" [--repo R]                            clear `decided`, close the gate
 // common: --adds A --context C --evidence E --latency L --meanwhile M --repo R -p 0-3 --blocks <your-bead> --replaces <old-gate> --dry --run <script>   (pin a root script for the Deploy Agent; see skills/deploy-agent)
@@ -99,8 +101,10 @@ export function parseDecision(text: string) {
 // Same dbs /decide scans: ~/repos plus every ~/repos/<name> with its own .beads/embeddeddolt.
 export function repoDir(repo?: string): string {
   if (!repo) return REPOS;
-  const d = repo.startsWith("/") ? repo : join(REPOS, repo);
-  return existsSync(join(d, ".beads", "embeddeddolt")) ? d : REPOS;
+  const d = resolve(repo.startsWith("/") ? repo : join(REPOS, repo));
+  if (d === resolve(REPOS) || existsSync(join(d, ".beads", "embeddeddolt"))) return d;
+  // repos-w2vvr.5: falling back to ~/repos put a studio's card in the wrong db and its --blocks dep failed only as a warning.
+  throw new Error(`--repo ${d} has no bead db (${join(d, ".beads", "embeddeddolt")}); /decide reads: ${allDirs().join(", ")}`);
 }
 const allDirs = () => [REPOS, ...readdirSync(REPOS).map((n) => join(REPOS, n)).filter((d) => existsSync(join(d, ".beads", "embeddeddolt")))];
 
@@ -132,6 +136,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   if (!head) throw new Error("--title is required: the recommendation headline, plain words, no ids or hashes");
   const K = kind && KINDS.find((k) => k.toLowerCase() === kind.toLowerCase());
   if (!K) throw new Error(`--kind is required: ${KINDS.join("|").toLowerCase()}`);
+  if (K === "Post-mortem" && s("blocks")) throw new Error("a post-mortem never blocks: the decision is already acted on (drop --blocks)");
   const title = `[${K}] ${head}`;
   const base = buildCard({ ...card, adds: s("adds"), context: s("context"), evidence: s("evidence"), latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
   if (s("run") && !RUN_TITLE.test(card.opts[0] ?? "")) throw new Error('--run needs the first --opt titled "Run ..." (accept A runs the script)');
@@ -147,7 +152,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   if (a.dry) return console.log(`${title}\n${body}`);
   const dir = repoDir(s("repo")), f = join(tmpdir(), `decide-${process.pid}.md`);
   writeFileSync(f, body);
-  const id = JSON.parse(bd(dir, "create", title, "-p", s("p") ?? "2", "-t", "decision", "-l", "human", "--body-file", f, "--json")).id as string;
+  const id = JSON.parse(bd(dir, "create", title, "-p", s("p") ?? (K === "Post-mortem" ? "3" : "2"), "-t", "decision", "-l", "human", "--body-file", f, "--json")).id as string;
   console.log(id); // printed first: the card is live even if a link below fails
   // repos-m1ft3: a card can be created in a hidden state (label decided, no human). Read it back and fail loudly.
   const shownArr = JSON.parse(bd(dir, "show", id, "--json"));
@@ -166,15 +171,20 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
 
 function answers(a: Args) {
   const rows = [];
+  let skipped = 0;
   for (const dir of typeof a.repo === "string" ? [repoDir(a.repo)] : allDirs()) {
-    for (const b of JSON.parse(bd(dir, "list", "--label", "decided", "--json") || "[]")) {
-      const last = (JSON.parse(bd(dir, "comments", b.id, "--json") || "[]") as { text: string }[])
-        .map((c) => parseDecision(c.text)).filter(Boolean).at(-1);
-      if (!last) continue;
-      const title = new RegExp(`<option id="${last.option}"[^>]*title="([^"]*)"`).exec(b.description ?? "")?.[1] ?? "";
-      rows.push({ id: b.id, dir, title: b.title, ...last, optionTitle: title });
-    }
+    // one failing db warns and is skipped, so it cannot hide every other db's answers
+    try {
+      for (const b of JSON.parse(bd(dir, "list", "--label", "decided", "--json") || "[]")) {
+        const last = (JSON.parse(bd(dir, "comments", b.id, "--json") || "[]") as { text: string }[])
+          .map((c) => parseDecision(c.text)).filter(Boolean).at(-1);
+        if (!last) continue;
+        const title = new RegExp(`<option id="${last.option}"[^>]*title="([^"]*)"`).exec(b.description ?? "")?.[1] ?? "";
+        rows.push({ id: b.id, dir, title: b.title, ...last, optionTitle: title });
+      }
+    } catch (e) { skipped++; console.error(`warning: skipped ${dir}: ${(e as Error).message}`); }
   }
+  if (skipped) process.exitCode = 1; // the rows printed are real, but the list is incomplete (plain and --json)
   if (a.json) return console.log(JSON.stringify(rows, null, 2));
   for (const r of rows) console.log(`${r.id}  ${r.verb}${r.option ? ` ${r.option}${r.optionTitle ? ` (${r.optionTitle})` : ""}` : ""}${r.note ? `: ${r.note}` : ""}  — ${r.title}`);
 }
@@ -195,8 +205,9 @@ if (import.meta.main) {
       case "done": {
         const id = a._[1], dir = repoDir(a.repo as string | undefined);
         if (!id || typeof a.reason !== "string") throw new Error('usage: done <id> --reason "what you did"');
-        bd(dir, "label", "remove", id, "decided");
+        // close first: a failed close must keep the label, or the card drops out of /inbox and answers
         bd(dir, "close", id, "--reason", a.reason);
+        bd(dir, "label", "remove", id, "decided");
         break;
       }
       default: console.error("usage: decide.ts ask|task|text|answers|done (see header)"); process.exit(2);
