@@ -83,7 +83,7 @@ done
 
 # 7. Opus command fails after printing an error: exit 2, and the error text reaches stderr.
 mkdir -p "$T/c7"; printf '#!/bin/bash\ncat > /dev/null; echo "API Error: flagged"; exit 1\n' > "$T/c7/opus"; chmod +x "$T/c7/opus"
-(cd "$T/repo" && env DEFEND_JEV_CMD="$T/stub $T/c7 jev" DEFEND_HAIKU_CMD="$T/stub $T/c7 haiku" DEFEND_OPUS_CMD="$T/c7/opus" \
+(cd "$T/repo" && env -u DEFEND_LOCAL_CMD DEFEND_JEV_CMD="$T/stub $T/c7 jev" DEFEND_HAIKU_CMD="$T/stub $T/c7 haiku" DEFEND_OPUS_CMD="$T/c7/opus" \
   "$A" --diff "$T/plain.diff") > "$T/c7/out" 2>"$T/c7/err"; echo $? > "$T/c7/rc"
 check "c7 Opus failure: exit 2, no verdict" '[ "$(rc c7)" = 2 ] && ! grep -q "^VERDICT" "$T/c7/out"'
 check "c7 Opus failure shows the cause" 'grep -q "Opus command failed: API Error: flagged" "$T/c7/err"'
@@ -229,6 +229,25 @@ mkdir -p "$T/c18"; seed c18 opus.1 'VERDICT: CLEAR'
 check "c18 Opus succeeds: exit 0" '[ "$(rc c18)" = 0 ]'
 check "c18 Opus succeeds: verdict by=opus" 'tail -n1 "$T/c18/out" | grep -qx "VERDICT: CLEAR by=opus"'
 check "c18 Opus succeeds: local not called" '[ "$(calls c18 local)" = 0 ]'
+
+# 19. Unparseable Opus reply: exit 2 and the FULL raw reply is preserved in a mktemp file whose path is printed.
+{ for i in $(seq 1 25); do echo "raw-line-$i"; done; } > "$T/c19-content"
+mkdir -p "$T/c19"; seed c19 opus.1 "$(cat "$T/c19-content")"
+run c19 "$T/plain.diff"
+check "c19 unparseable Opus reply exits 2" '[ "$(rc c19)" = 2 ]'
+check "c19 unparseable Opus reply prints no verdict" '! grep -q "^VERDICT" "$T/c19/out"'
+path=$(grep -oE '/tmp/[A-Za-z0-9._/-]+' "$T/c19/err" | head -1)
+check "c19 raw reply file path printed" '[ -n "$path" ] && [ -f "$path" ]'
+check "c19 raw reply file holds the FULL reply" '[ -n "$path" ] && grep -qx "raw-line-1" "$path" && grep -qx "raw-line-25" "$path"'
+[ -n "$path" ] && rm -f "$path"
+
+# 20. markdown-wrapped Opus verdict: the parse strips bold/bullet wrapping before matching.
+mkdir -p "$T/c20"; seed c20 opus.1 $'**VERDICT: CLEAR**'
+run c20 "$T/plain.diff"
+check "c20 markdown-wrapped CLEAR parses" '[ "$(rc c20)" = 0 ] && tail -n1 "$T/c20/out" | grep -qx "VERDICT: CLEAR by=opus"'
+mkdir -p "$T/c20b"; seed c20b opus.1 $'**Blocking:** qty scaled 10x\n**VERDICT: BLOCK**'
+run c20b "$T/plain.diff"
+check "c20b markdown-wrapped BLOCK parses" '[ "$(rc c20b)" = 1 ] && grep -q "^Blocking: qty scaled 10x" "$T/c20b/out" && tail -n1 "$T/c20b/out" | grep -qx "VERDICT: BLOCK by=opus"'
 
 echo "defend-attack-test: $ok ok, $bad failed"
 [ "$bad" = 0 ] && echo "defend-attack-test: PASS"
