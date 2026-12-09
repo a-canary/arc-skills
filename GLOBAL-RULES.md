@@ -165,6 +165,7 @@ At session start, load these files into the system prompt:
   Before → After evidence of the work and its improvements: diff summary,
   test results, metric deltas, screenshots for UI. No receipts = gate cannot
   clear, regardless of how good the work sounds.
+- **One critic per change; two BLOCK rounds then escalate (operator token campaign 2026-12-06, repos-hdipx).** Each change gets one Claude decider — the seam's own gate: `defend-attack` (Opus) for repo merges, the studio critic (Fable) for studio deploys — preceded by the local screen (defend-attack's JEV/Haiku screener, or a private-lane `worker-review`); the decider receives the diff plus the screen's findings, never a cold diff. Two disjoint Claude critics (Opus and Fable, one each) only for gate changes, deploy-agent/human-only flows, real-money trading and security surfaces. After two BLOCK rounds on the same change, stop and escalate to the dispatcher with the open blockers; a third round needs an explicit escalation decision. Trading gates and cadence are unchanged.
 - **GitHub actions clear on the defense gate (operator ruling 2026-11-13: "Gh actions fall under defense gate and review instance").**
   Operator gloss, same ruling: "A CLEAR from the defense gate / an independent review instance is the approval for GitHub actions (merge etc.); no separate human card."
   Covered actions: PR merge, PR open/close/edit, branch delete after merge. Not covered: visibility or access changes (human decision), releases, tag pushes, force push, `--admin`.

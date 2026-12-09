@@ -59,7 +59,7 @@ Do NOT use `bg_run_pi_attested` — it hard-requires OAuth subscription provider
 4. **Write spec** — `.arc/director/specs/<slice>.md`: goal, acceptance criteria, edge cases, out-of-scope
 5. **TDD loop** — write failing tests first, implement until green, no skipped tests
 6. **Adversarial review** — independent agent reads spec + diff; actively tries to find logic errors, missing edge cases, spec violations, security issues; produces a verdict
-7. **Act on verdict** — clear → mark ticket `defended` in central beads DB, execute `on-task-verified` binding action, mark `merged` on success; blocked → fix and re-review; rejected → mark ticket `blocked`, emit `task.failed`
+7. **Act on verdict** — clear → mark ticket `defended` in central beads DB, execute `on-task-verified` binding action, mark `merged` on success; blocked → fix and re-review, and after two BLOCK rounds on the same slice stop and escalate to the dispatcher with the open blockers instead of a third round (repos-hdipx); rejected → mark ticket `blocked`, emit `task.failed`
 8. **Emit result** — write `task.completed` or `task.failed` to event bus with evidence; driver validates evidence paths before closing ticket
 
 Worker self-manages ticket state in the central beads DB (`~/vault/director/.bd/`). The driver validates evidence before closing the ticket.
