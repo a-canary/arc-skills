@@ -51,7 +51,9 @@ skips, not deliberate forgery.
 `gh pr merge`: `~/.claude/skills/defend/bin/defended-merge <pr> -R owner/repo`. It re-reads the
 PR head, refuses unless that head is OPEN and every status on it is `success` with
 `defend/merge` among them, then runs `gh pr merge --squash --match-head-commit <head>` — the one
-merge shape the session guard allows (never `--admin`). Two shapes are refused by the guard and
+merge shape the session guard allows (never `--admin`). `defended-merge` refuses while any status
+on the head is still pending (CI not finished); that is intended, so wait for the checks then run
+it again. Two shapes are refused by the guard and
 end up with the operator holding a reviewed PR: a bare `gh pr merge` with no
 `--match-head-commit`, and a receipt chained into the same call. `defend-receipt` prints the
 exact command on a CLEAR, so the next line is copy-paste either way.
