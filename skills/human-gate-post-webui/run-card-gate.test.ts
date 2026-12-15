@@ -1,9 +1,12 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runNeedsCard } from "./decide";
+
+// three tests spawn decide.ts end to end: 5.7-9.5s under load, past bun's 5s default
+setDefaultTimeout(30000);
 
 // repos-jedj: a --run card is a permission ask. The Lead grants it (deploy-run --grant) unless the script
 // crosses an operator hard line, which deploy-agent/human-only.txt lists. On 11-17 two permission-only
@@ -23,7 +26,7 @@ test("a script crossing a hard line still needs a card", () => {
 const decide = join(import.meta.dir, "decide.ts");
 const ask = (run: string) => spawnSync("bun", [decide, "ask", "--kind", "deploy", "--title", "Install the hook",
   "--q", "Install the hook with a backup?", "--opt", "Run the install | hook live", "--opt", "Not now | stays off",
-  "--adds", "whether the hook goes live today", "--context", "The pre-push hook is missing, so pushes go unchecked.",
+  "--adds", "human-only: whether the hook goes live today", "--context", "The pre-push hook is missing, so pushes go unchecked.",
   "--run", run, "--dry"], { encoding: "utf8" });
 
 test("decide refuses a --run card whose script a Lead can grant, and names the grant path", () => {
