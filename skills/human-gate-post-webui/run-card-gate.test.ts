@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runNeedsCard } from "./decide";
@@ -12,6 +12,9 @@ setDefaultTimeout(30000);
 // crosses an operator hard line, which deploy-agent/human-only.txt lists. On 11-17 two permission-only
 // --run cards ("Run a read-only listing ...?", "Install ... hook?") passed the question-wording lint.
 const dir = mkdtempSync(join(tmpdir(), "run-card-"));
+// a temp HOME: --dry never reads a real bead db (decide.ts scans ~/repos dbs for ids; under bd lock contention that ran 30-50s and timed out)
+mkdirSync(join(dir, "repos"));
+const env = { ...process.env, HOME: dir };
 const script = (name: string, text: string) => { const p = join(dir, name); writeFileSync(p, text); return p; };
 
 test("a benign root script does not need a card", () => {
@@ -27,7 +30,7 @@ const decide = join(import.meta.dir, "decide.ts");
 const ask = (run: string) => spawnSync("bun", [decide, "ask", "--kind", "deploy", "--title", "Install the hook",
   "--q", "Install the hook with a backup?", "--opt", "Run the install | hook live", "--opt", "Not now | stays off",
   "--adds", "human-only: whether the hook goes live today", "--context", "The pre-push hook is missing, so pushes go unchecked.",
-  "--run", run, "--dry"], { encoding: "utf8" });
+  "--run", run, "--dry"], { encoding: "utf8", env });
 
 test("decide refuses a --run card whose script a Lead can grant, and names the grant path", () => {
   const r = ask(script("benign.sh", "#!/bin/bash\ninstall -m 0755 a b\n"));
@@ -50,9 +53,9 @@ test("decide --run accepts the hardened operator-unlocks script", () => {
     "--q", "Approve the lane-approve rows that free root today?",
     "--opt", "Run the unlock script | rows land; undo script beside it",
     "--opt", "Not now | rows stay off",
-    "--adds", "whether the operator writes the lane-approve rows that free root today",
+    "--adds", "human-only: whether the operator writes the lane-approve rows that free root today",
     "--context", "Root is full; the operator's moves need the lane-approve rows written.",
-    "--run", hardened, "--dry"], { encoding: "utf8" });
+    "--run", hardened, "--dry"], { encoding: "utf8", env });
   expect(r.stderr + r.stdout).not.toMatch(/--grant/);
   expect(r.status).toBe(0);
   expect(r.stdout).toMatch(/^Run: \S+ sha256: [0-9a-f]{64}$/m);
