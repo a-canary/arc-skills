@@ -22,7 +22,7 @@ Verdicts: **steal** = keep as is in the /decide flow, **adapt** = keep the idea 
 | auto-oversight merge check | greps ledger OPEN gate rows only | adapt | also checks open `human` cards citing the PR |
 | llm-hosting llm-shopper weekly scan | ledger feedback row source=human-gate (legacy queue) | adapt | card (bead filed for llm-hosting) |
 | arc-agents gate-triage | Opus pre-triages ledger human-gate rows | drop with the legacy queue | cards need no triage: the lint and the §0 filter run before posting |
-| workbench write-lane unlock | operator writes a ledger `lane-approve` event | keep, link | the agent posts a card; the unlock stays an operator-written event (an agent writing it is forgery) |
+| workbench write-lane unlock | agent writes a ledger `lane-approve <prefix> (owner ok: <source>)` event | keep, link | the owner's plain-words ok (Orca item, /decide answer, chat reply) is enough; the agent records the unlock itself, citing where the ok came from (owner ruling 2026-12-15, Orca item 4) |
 | webui legacy ledger gates (feedback, HITL issues, PRD review) | collapsed section on /decide | drop once no writer is left | bead filed for arc-webui |
 | berzerk | /counsel, never AskUserQuestion | steal | unchanged; a genuine operator fork becomes a card |
 | GLOBAL-RULES public exposure, constitutional changes | "file a human bead and wait" | adapt | one always-on rule; "wait" means hold that action, keep working elsewhere |
