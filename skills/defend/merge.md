@@ -1,4 +1,4 @@
-# DefendMerge — worker diff → git merge (defend-attack: screener, then Opus high)
+# DefendMerge — worker diff → git merge (defend-attack: screener, then Opus xhigh)
 
 DefendMerge **is** /hard-merge. Same procedure, named here so the family is
 complete: the gate is between Worker and `git merge`, run by `defend-attack`.
