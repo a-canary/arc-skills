@@ -70,6 +70,8 @@ test("stageArt: --dry copies nothing, /webui/ values pass through, missing or od
   expect(() => stageArt(join(src, "gone.png"), root, true)).toThrow(/no such file/);
   writeFileSync(join(src, "n.txt"), "x");
   expect(() => stageArt(join(src, "n.txt"), root, true)).toThrow(/image or .html/);
+  writeFileSync(join(src, "R.HTML"), "x"); // served as octet-stream, a blank frame
+  expect(() => stageArt(join(src, "R.HTML"), root, true)).toThrow(/image or .html/);
 });
 
 test("ask --art lands inside <decide>, --evidence image doubles as art, the card still lints", () => {
@@ -88,4 +90,6 @@ test("ask --art lands inside <decide>, --evidence image doubles as art, the card
   expect(existsSync(join(root, "cards"))).toBe(false); // --dry
   expect(run("--art", "/webui/a.png", "--art", "/webui/b.png", "--art", "/webui/c.png", "--art", "/webui/d.png").stderr.toString()).toContain("max 3");
   expect(run("--evidence", "x.ts:3").stdout.toString()).not.toContain("<art");
+  mkdirSync(join(src, "dir.png"));
+  expect(run("--evidence", join(src, "dir.png")).stdout.toString()).not.toContain("<art"); // a directory stays a text line
 });

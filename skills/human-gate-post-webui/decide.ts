@@ -9,7 +9,7 @@
 //   bun decide.ts done <id> --reason "what you did" [--repo R]                            clear `decided`, close the gate
 // common: --art F (≤3, image or .html, staged under /webui/cards) --adds A --context C --evidence E --latency L --meanwhile M --repo R -p 0-3 --blocks <your-bead> --replaces <old-gate> --dry --run <script>   (pin a root script for the Deploy Agent; see skills/deploy-agent)
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ID_SHAPE, KINDS, lintCard } from "./lint-card";
@@ -44,7 +44,7 @@ export function pinRun(script: string, queueDir = process.env.DEPLOY_QUEUE_DIR ?
 // SEG mirrors parseArts' SAME_SRC there; keep them in step.
 const SEG = "[A-Za-z0-9_-][A-Za-z0-9._-]*";
 const WEBUI_SRC = new RegExp(`^/webui/(?:${SEG}/)*${SEG}$`);
-export const artKind = (p: string) => (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html$/i.test(p) ? "html" : undefined);
+export const artKind = (p: string) => (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html$/.test(p) ? "html" : undefined); // the webui serves only lowercase .html as a page
 export function stageArt(p: string, root = process.env.ARC_WEBUI_ROOT ?? join(homedir(), "vault", "webui"), copy = true): string {
   const kind = artKind(p);
   if (!kind) throw new Error(`--art ${p}: want an image or .html file`);
@@ -160,7 +160,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   const title = `[${K}] ${head}`;
   // An existing image/.html --evidence doubles as --art, so every caller's chart renders without changing callers.
   const ev = s("evidence");
-  const art = a.art.length ? a.art : ev && artKind(ev) && existsSync(ev) ? [ev] : [];
+  const art = a.art.length ? a.art : ev && artKind(ev) && statSync(ev, { throwIfNoEntry: false })?.isFile() ? [ev] : [];
   if (art.length > 3) throw new Error(`${art.length} --art, max 3 (the inbox renders 3 groups)`);
   const arts = art.map((p) => stageArt(p, undefined, !a.dry));
   const base = buildCard({ ...card, arts, adds: s("adds"), context: s("context"), evidence: ev, latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
