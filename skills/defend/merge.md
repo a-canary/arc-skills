@@ -13,6 +13,13 @@ complete: the gate is between Worker and `git merge`, run by `defend-attack`.
 - Exit 2 means no verdict. Do not post a receipt. Do not merge. Fix the cause and re-run.
 - Known gap: the Opus leg runs a headless `claude -p` (DEFEND_OPUS_CMD) and needs a working headless login on the host. Until the GateKeeper (repos-v6m7) takes the Opus tier over, a failed Opus call exits 2 and blocks the merge.
 
+## Critic cost policy (operator token campaign 2026-12-06, repos-hdipx)
+
+- **One Claude decider per change** (Opus or Fable, not both): a repo merge is decided by this gate (Opus); a studio deploy by `studio-settings/bin/critic` (Fable 5.2 high — the same script with a Fable decider). Do not stack the other model's decider over the same diff; the second Claude critic is reserved for hard-merge §4's second-critic classes (gate changes, deploy-agent/human-only, real-money trading, security).
+- **Local-first**: the screener above always runs before the decider, and the decider receives the diff plus the screener's findings — no caller may send Claude a cold diff (cf. repos-ec0i: Qwen-first then blind-Opus escalation, candidate gate). The screener never clears, so this never weakens the gate.
+- **Two BLOCK rounds, then escalate**: re-attacks on the same change are rounds. After two BLOCK rounds, stop and escalate to the dispatcher with the open blockers (Orchestrator retired 2026-12-06, repos-ra82e); a third round needs an explicit escalation decision, not another attack. Why the cap: 31 of 260 studio-critic reviews since 2026-11-28 were round 3+ of the same label (`~/studios/controller/critic.log`); repos-97dmj took 4 Fable rounds, repos-u0jt2 3 Opus BLOCKs.
+- **Trading gates are unchanged**: `trade-attack` and the trading lane keep their own critic cadence — this policy changes the cost of review, not which changes need it.
+
 ## Mandatory lenses (align with hard-merge §1–4)
 
 - **Untested paths** — diff lines no test executes; baseline: did the tests
@@ -33,8 +40,10 @@ complete: the gate is between Worker and `git merge`, run by `defend-attack`.
 
 ## Verdict routing
 
-The author posts the receipt after `defend-attack` prints CLEAR. Production surfaces keep
-hard-merge's second-disjoint-reviewer rule. Override = ledger note row.
+The author posts the receipt after `defend-attack` prints CLEAR. The second-disjoint-reviewer
+rule keeps hard-merge §4's scope: two disjoint Claude critics only for a second-critic class
+(gate changes, deploy-agent/human-only, real-money trading, security) or a classifier-required
+class (repos-hdipx). Override = ledger note row.
 
 **Receipt (mechanical).** Record the head before the attack:
 `sha=$(gh pr view <pr> -R owner/repo --json headRefOid -q .headRefOid)`. Never re-read it after

@@ -49,6 +49,16 @@ never summarized away. An override (ship anyway) is a ledger event: gate,
 attacks overridden, why. counsel/CLEAR is still an untrusted report — verify
 checkable claims against source.
 
+## Critic cost policy (repos-hdipx)
+
+One Claude decider per change by default — the seam's own gate (DefendMerge: Opus via
+defend-attack; studio deploys: Fable via `studio-settings/bin/critic`) — preceded by the local
+screener, which never clears and whose findings go to the decider with the diff. Two disjoint
+Claude critics (Opus + Fable, one each) only for gate changes, deploy-agent/human-only flows,
+real-money trading and security surfaces. After two BLOCK rounds on the same change, escalate to
+the dispatcher with the open blockers instead of attacking again. Trading gates are unchanged:
+this changes the cost of review, not which changes need it.
+
 ## Wiring points
 
 - DefendPlan: director/wayfinder flow, before build dispatch (see plan.md).
