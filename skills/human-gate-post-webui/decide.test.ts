@@ -117,3 +117,12 @@ test("ask posted: the file the card names exists under the root; a card that fai
   expect(refused.stderr.toString()).toContain("must end with ?");
   expect(existsSync(join(bad, "cards"))).toBe(false);
 });
+
+test("ask --dry names the bead db it would post to, and fails like a real post on a --repo with no bead db", () => {
+  const root = tmp("webui-");
+  expect(decide(root, ...card, "--dry").stdout.toString()).toContain(`(dry run: nothing posted; would post to ${join(home, "repos")})`);
+  const bad = decide(root, ...card, "--dry", "--repo", "/tmp/no-such-studio");
+  expect(bad.exitCode).not.toBe(0);
+  expect(bad.stderr.toString()).toContain("/tmp/no-such-studio has no bead db");
+  expect(bad.stdout.toString()).toBe("");
+});

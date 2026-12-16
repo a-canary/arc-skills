@@ -180,9 +180,10 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   ID_SHAPE.lastIndex = 0;
   const err = lintCard(title, body, (t) => ids.has(t));
   if (err.length) throw new Error(err.map((e) => `card: ${e}`).join("\n"));
-  if (a.dry) return console.log(`${title}\n${body}`);
+  const dir = repoDir(s("repo")); // before --dry, so a dry run fails on a --repo with no bead db just as a real post would
+  if (a.dry) return console.log(`${title}\n${body}\n(dry run: nothing posted; would post to ${dir})`);
   for (const g of staged) g.copy();
-  const dir = repoDir(s("repo")), f = join(tmpdir(), `decide-${process.pid}.md`);
+  const f = join(tmpdir(), `decide-${process.pid}.md`);
   writeFileSync(f, body);
   const id = JSON.parse(bd(dir, "create", title, "-p", s("p") ?? (K === "Post-mortem" ? "3" : "2"), "-t", "decision", "-l", "human", "--body-file", f, "--json")).id as string;
   console.log(id); // printed first: the card is live even if a link below fails
