@@ -51,11 +51,12 @@ export function stageArt(p: string, root = process.env.ARC_WEBUI_ROOT ?? join(ho
   const label = basename(p).replace(/[^A-Za-z0-9._-]/g, "_");
   let src = p;
   if (!p.startsWith("/webui/")) {
-    if (!existsSync(p)) throw new Error(`--art ${p}: no such file`); // never post a card whose artifact 404s
+    if (!statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`--art ${p}: no such file`); // never post a card whose artifact 404s
     const name = `${createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 8)}-${label}`;
     if (copy) { mkdirSync(join(root, "cards"), { recursive: true }); copyFileSync(p, join(root, "cards", name)); }
     src = `/webui/cards/${name}`;
   } else if (!WEBUI_SRC.test(p)) throw new Error(`--art ${p}: the inbox serves /webui/ paths of letters, digits and . _ - only, no segment starting with a dot`);
+  else if (!existsSync(join(root, p.slice("/webui/".length)))) throw new Error(`--art ${p}: no such file under ${root}`);
   return `<art kind="${kind}" src="${src}" label="${label}"/>`;
 }
 
@@ -162,7 +163,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   const ev = s("evidence");
   const art = a.art.length ? a.art : ev && artKind(ev) && statSync(ev, { throwIfNoEntry: false })?.isFile() ? [ev] : [];
   if (art.length > 3) throw new Error(`${art.length} --art, max 3 (the inbox renders 3 groups)`);
-  const arts = art.map((p) => stageArt(p, undefined, !a.dry));
+  const arts = art.map((p) => stageArt(p, undefined, false)); // copied only once the card passes lint, below
   const base = buildCard({ ...card, arts, adds: s("adds"), context: s("context"), evidence: ev, latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
   if (s("run") && !RUN_TITLE.test(card.opts[0] ?? "")) throw new Error('--run needs the first --opt titled "Run ..." (accept A runs the script)');
   if (s("run") && !runNeedsCard(readFileSync(s("run")!, "utf8"))) {
@@ -176,6 +177,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   const err = lintCard(title, body, (t) => ids.has(t));
   if (err.length) throw new Error(err.map((e) => `card: ${e}`).join("\n"));
   if (a.dry) return console.log(`${title}\n${body}`);
+  for (const p of art) stageArt(p);
   const dir = repoDir(s("repo")), f = join(tmpdir(), `decide-${process.pid}.md`);
   writeFileSync(f, body);
   const id = JSON.parse(bd(dir, "create", title, "-p", s("p") ?? (K === "Post-mortem" ? "3" : "2"), "-t", "decision", "-l", "human", "--body-file", f, "--json")).id as string;

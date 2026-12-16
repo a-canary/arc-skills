@@ -65,7 +65,12 @@ test("stageArt: --dry copies nothing, /webui/ values pass through, missing or od
   writeFileSync(join(src, "c.svg"), "<svg/>");
   stageArt(join(src, "c.svg"), root, false);
   expect(existsSync(join(root, "cards"))).toBe(false);
+  expect(() => stageArt("/webui/charts/c.png", root, true)).toThrow(/no such file under/); // a typo'd /webui/ path would 404
+  mkdirSync(join(root, "charts"));
+  writeFileSync(join(root, "charts", "c.png"), "p");
   expect(stageArt("/webui/charts/c.png", root, true)).toBe('<art kind="image" src="/webui/charts/c.png" label="c.png"/>');
+  mkdirSync(join(src, "d.png"));
+  expect(() => stageArt(join(src, "d.png"), root, true)).toThrow(/no such file/);
   expect(() => stageArt("/webui/../inbox.png", root, true)).toThrow();
   expect(() => stageArt(join(src, "gone.png"), root, true)).toThrow(/no such file/);
   writeFileSync(join(src, "n.txt"), "x");
