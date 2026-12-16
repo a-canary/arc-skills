@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildCard, parseArgs, parseDecision, stageArt, taskCard, textCard } from "./decide";
@@ -49,52 +49,71 @@ test("--adds lands as the Operator adds line after </decide>", () => {
 // --art: the inbox renders only <art src="/webui/…"> inside <decide>; a disk path in Evidence shows nothing.
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 
-test("stageArt copies a local image under <root>/cards and returns a /webui <art>", () => {
+test("stageArt names a local image by its hash; copy() writes those bytes under <root>/cards", () => {
   const root = tmp("webui-"), src = tmp("src-");
   const png = join(src, "before after (v2).png");
   writeFileSync(png, "png-bytes");
-  const m = /^<art kind="image" src="\/webui\/cards\/([0-9a-f]{8}-before_after__v2_\.png)" label="before_after__v2_\.png"\/>$/.exec(stageArt(png, root, true));
+  const g = stageArt(png, root);
+  const m = /^<art kind="image" src="\/webui\/cards\/([0-9a-f]{8}-before_after__v2_\.png)" label="before_after__v2_\.png"\/>$/.exec(g.el);
   expect(m).not.toBeNull();
-  expect(existsSync(join(root, "cards", m![1]!))).toBe(true);
+  expect(existsSync(join(root, "cards"))).toBe(false); // nothing written until copy()
+  writeFileSync(png, "edited after staging");
+  g.copy();
+  expect(readFileSync(join(root, "cards", m![1]!), "utf8")).toBe("png-bytes"); // the hashed bytes, not the edit
   writeFileSync(join(src, "r.html"), "<p>");
-  expect(stageArt(join(src, "r.html"), root, true)).toContain('kind="html"');
+  expect(stageArt(join(src, "r.html"), root).el).toContain('kind="html"');
 });
 
-test("stageArt: --dry copies nothing, /webui/ values pass through, missing or odd files are refused", () => {
+test("stageArt: /webui/ values must exist under the root; missing, directory or odd files are refused", () => {
   const root = tmp("webui-"), src = tmp("src-");
-  writeFileSync(join(src, "c.svg"), "<svg/>");
-  stageArt(join(src, "c.svg"), root, false);
-  expect(existsSync(join(root, "cards"))).toBe(false);
-  expect(() => stageArt("/webui/charts/c.png", root, true)).toThrow(/no such file under/); // a typo'd /webui/ path would 404
-  mkdirSync(join(root, "charts"));
+  expect(() => stageArt("/webui/charts/c.png", root)).toThrow(/no such file under/); // a typo'd /webui/ path would 404
+  mkdirSync(join(root, "charts", "dir.png"), { recursive: true });
+  expect(() => stageArt("/webui/charts/dir.png", root)).toThrow(/no such file under/);
   writeFileSync(join(root, "charts", "c.png"), "p");
-  expect(stageArt("/webui/charts/c.png", root, true)).toBe('<art kind="image" src="/webui/charts/c.png" label="c.png"/>');
+  expect(stageArt("/webui/charts/c.png", root).el).toBe('<art kind="image" src="/webui/charts/c.png" label="c.png"/>');
+  expect(() => stageArt("/webui/../inbox.png", root)).toThrow(/letters, digits/);
   mkdirSync(join(src, "d.png"));
-  expect(() => stageArt(join(src, "d.png"), root, true)).toThrow(/no such file/);
-  expect(() => stageArt("/webui/../inbox.png", root, true)).toThrow();
-  expect(() => stageArt(join(src, "gone.png"), root, true)).toThrow(/no such file/);
+  expect(() => stageArt(join(src, "d.png"), root)).toThrow(/no such file/);
+  expect(() => stageArt(join(src, "gone.png"), root)).toThrow(/no such file/);
   writeFileSync(join(src, "n.txt"), "x");
-  expect(() => stageArt(join(src, "n.txt"), root, true)).toThrow(/image or .html/);
-  writeFileSync(join(src, "R.HTML"), "x"); // served as octet-stream, a blank frame
-  expect(() => stageArt(join(src, "R.HTML"), root, true)).toThrow(/image or .html/);
+  expect(() => stageArt(join(src, "n.txt"), root)).toThrow(/image or .html/);
+  writeFileSync(join(src, "R.HTML"), "x"); // the webui serves .HTML without its HTML sandbox
+  expect(() => stageArt(join(src, "R.HTML"), root)).toThrow(/image or .html/);
 });
 
-test("ask --art lands inside <decide>, --evidence image doubles as art, the card still lints", () => {
+// temp HOME with an empty repos dir (run-card-gate.test.ts), plus a fake bd on PATH so a non-dry post runs end to end
+const home = tmp("home-"), bin = tmp("bin-");
+mkdirSync(join(home, "repos"));
+writeFileSync(join(bin, "bd"), '#!/bin/sh\ncase "$3" in create) echo \'{"id":"t-1"}\';; show) echo \'[{"labels":["human"]}]\';; esac\n', { mode: 0o755 });
+const card = ["ask", "--kind", "design", "--title", "Keep the new chart", "--q", "Keep the new chart?", "--context", "The chart changed.",
+  "--opt", "Keep | Clearer. Costs nothing.", "--opt", "Revert | Old look. Loses clarity.", "--adds", "unsettled: whether the new look reads better to the operator."];
+const decide = (root: string, ...args: string[]) =>
+  Bun.spawnSync(["bun", join(import.meta.dir, "decide.ts"), ...args], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, ARC_WEBUI_ROOT: root } });
+
+test("ask --dry: an image --evidence doubles as art inside <decide>, nothing is copied, max 3 --art", () => {
   const root = tmp("webui-"), src = tmp("src-"), png = join(src, "chart.png");
   writeFileSync(png, "p");
-  const base = ["ask", "--kind", "design", "--title", "Keep the new chart", "--q", "Keep the new chart?", "--context", "The chart changed.",
-    "--opt", "Keep | Clearer. Costs nothing.", "--opt", "Revert | Old look. Loses clarity.", "--adds", "unsettled: whether the new look reads better to the operator.", "--dry"];
-  // temp HOME with an empty repos dir: the hashed name can look like a bead id, and --dry must not scan real bead dbs (run-card-gate.test.ts)
-  const home = tmp("home-");
-  mkdirSync(join(home, "repos"));
-  const run = (...extra: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "decide.ts"), ...base, ...extra], { env: { ...process.env, HOME: home, ARC_WEBUI_ROOT: root } });
-  const r = run("--evidence", png), out = r.stdout.toString();
+  const r = decide(root, ...card, "--dry", "--evidence", png), out = r.stdout.toString();
   expect(r.stderr.toString()).toBe("");
   expect(out).toMatch(/<art kind="image" src="\/webui\/cards\/[0-9a-f]{8}-chart\.png" label="chart\.png"\/><\/decide>/);
   expect(out).toContain(`Evidence: ${png}`);
-  expect(existsSync(join(root, "cards"))).toBe(false); // --dry
-  expect(run("--art", "/webui/a.png", "--art", "/webui/b.png", "--art", "/webui/c.png", "--art", "/webui/d.png").stderr.toString()).toContain("max 3");
-  expect(run("--evidence", "x.ts:3").stdout.toString()).not.toContain("<art");
+  expect(existsSync(join(root, "cards"))).toBe(false);
+  expect(decide(root, ...card, "--dry", "--art", png, "--art", png, "--art", png, "--art", png).stderr.toString()).toContain("max 3");
+  expect(decide(root, ...card, "--dry", "--evidence", "x.ts:3").stdout.toString()).not.toContain("<art");
   mkdirSync(join(src, "dir.png"));
-  expect(run("--evidence", join(src, "dir.png")).stdout.toString()).not.toContain("<art"); // a directory stays a text line
+  expect(decide(root, ...card, "--dry", "--evidence", join(src, "dir.png")).stdout.toString()).not.toContain("<art"); // a directory stays a text line
+});
+
+test("ask posted: the file the card names exists under the root; a card that fails lint copies nothing", () => {
+  const root = tmp("webui-"), src = tmp("src-"), png = join(src, "chart.png");
+  writeFileSync(png, "p");
+  const r = decide(root, ...card, "--art", png);
+  expect(r.stderr.toString()).toBe("");
+  expect(r.stdout.toString().trim()).toBe("t-1");
+  const name = /src="\/webui\/cards\/([^"]+)"/.exec(decide(root, ...card, "--dry", "--art", png).stdout.toString())![1]!;
+  expect(readFileSync(join(root, "cards", name), "utf8")).toBe("p");
+  const bad = tmp("webui-"), q = card.indexOf("--q") + 1;
+  const refused = decide(bad, ...card.with(q, "Keep the new chart"), "--art", png);
+  expect(refused.stderr.toString()).toContain("must end with ?");
+  expect(existsSync(join(bad, "cards"))).toBe(false);
 });

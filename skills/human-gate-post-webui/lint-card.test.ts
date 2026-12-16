@@ -131,3 +131,10 @@ test("<art> markup does not count toward the 900-char <decide> cap", () => {
   const body = good.replace("</decide>", `<art kind="image" src="/webui/c.png">${"z".repeat(600)}</art></decide>`);
   expect(lintCard("t", body).join(" ")).toContain("max 900"); // an <art> body is reading load
 });
+
+// decide.ts runs the slow bead-id scan only when the title or <q> holds an id-shaped token; that holds while ids are linted there alone.
+test("bead ids are linted in the title and <q> only", () => {
+  const isBead = (t: string) => t === "repos-vlqa";
+  expect(lintCard("[Design] Keep Qwen", good.replace("agent-pub moves", "repos-vlqa moves"), isBead)).toEqual([]);
+  expect(lintCard("[Design] Keep Qwen", good.replace("container use?", "container use for repos-vlqa?"), isBead).join(" ")).toContain("no bead ids");
+});

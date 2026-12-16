@@ -45,19 +45,23 @@ export function pinRun(script: string, queueDir = process.env.DEPLOY_QUEUE_DIR ?
 const SEG = "[A-Za-z0-9_-][A-Za-z0-9._-]*";
 const WEBUI_SRC = new RegExp(`^/webui/(?:${SEG}/)*${SEG}$`);
 export const artKind = (p: string) => (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html$/.test(p) ? "html" : undefined); // the webui serves only lowercase .html as a page
-export function stageArt(p: string, root = process.env.ARC_WEBUI_ROOT ?? join(homedir(), "vault", "webui"), copy = true): string {
+// Free text (--evidence) can be any string: any stat failure means "not a file", never a crash.
+const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
+// Returns the <art> tag and the copy that makes its src real. The copy writes the very bytes that were hashed,
+// so a file edited between card build and post cannot leave the src naming a hash that was never written.
+export function stageArt(p: string, root = process.env.ARC_WEBUI_ROOT ?? join(homedir(), "vault", "webui")): { el: string; copy: () => void } {
   const kind = artKind(p);
   if (!kind) throw new Error(`--art ${p}: want an image or .html file`);
   const label = basename(p).replace(/[^A-Za-z0-9._-]/g, "_");
-  let src = p;
-  if (!p.startsWith("/webui/")) {
-    if (!statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`--art ${p}: no such file`); // never post a card whose artifact 404s
-    const name = `${createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 8)}-${label}`;
-    if (copy) { mkdirSync(join(root, "cards"), { recursive: true }); copyFileSync(p, join(root, "cards", name)); }
-    src = `/webui/cards/${name}`;
-  } else if (!WEBUI_SRC.test(p)) throw new Error(`--art ${p}: the inbox serves /webui/ paths of letters, digits and . _ - only, no segment starting with a dot`);
-  else if (!existsSync(join(root, p.slice("/webui/".length)))) throw new Error(`--art ${p}: no such file under ${root}`);
-  return `<art kind="${kind}" src="${src}" label="${label}"/>`;
+  const el = (src: string) => `<art kind="${kind}" src="${src}" label="${label}"/>`;
+  if (p.startsWith("/webui/")) {
+    if (!WEBUI_SRC.test(p)) throw new Error(`--art ${p}: the inbox serves /webui/ paths of letters, digits and . _ - only, no segment starting with a dot`);
+    if (!isFile(join(root, p.slice("/webui/".length)))) throw new Error(`--art ${p}: no such file under ${root}`);
+    return { el: el(p), copy: () => {} };
+  }
+  if (!isFile(p)) throw new Error(`--art ${p}: no such file`); // never post a card whose artifact 404s
+  const buf = readFileSync(p), name = `${createHash("sha256").update(buf).digest("hex").slice(0, 8)}-${label}`;
+  return { el: el(`/webui/cards/${name}`), copy: () => { mkdirSync(join(root, "cards"), { recursive: true }); writeFileSync(join(root, "cards", name), buf); } };
 }
 
 type Args = { _: string[]; opt: string[]; art: string[]; [k: string]: string | string[] | boolean };
@@ -161,10 +165,10 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   const title = `[${K}] ${head}`;
   // An existing image/.html --evidence doubles as --art, so every caller's chart renders without changing callers.
   const ev = s("evidence");
-  const art = a.art.length ? a.art : ev && artKind(ev) && statSync(ev, { throwIfNoEntry: false })?.isFile() ? [ev] : [];
+  const art = a.art.length ? a.art : ev && artKind(ev) && isFile(ev) ? [ev] : [];
   if (art.length > 3) throw new Error(`${art.length} --art, max 3 (the inbox renders 3 groups)`);
-  const arts = art.map((p) => stageArt(p, undefined, false)); // copied only once the card passes lint, below
-  const base = buildCard({ ...card, arts, adds: s("adds"), context: s("context"), evidence: ev, latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
+  const staged = art.map((p) => stageArt(p)); // copied only once the card passes lint, below
+  const base = buildCard({ ...card, arts: staged.map((g) => g.el), adds: s("adds"), context: s("context"), evidence: ev, latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
   if (s("run") && !RUN_TITLE.test(card.opts[0] ?? "")) throw new Error('--run needs the first --opt titled "Run ..." (accept A runs the script)');
   if (s("run") && !runNeedsCard(readFileSync(s("run")!, "utf8"))) {
     throw new Error(`--run card refused: script crosses no human-only line, so no operator card is needed. Use: bun skills/deploy-agent/deploy-run.ts --grant <lead> --script ${resolve(s("run")!)} after a review CLEAR (repos-jedj)`);
@@ -177,7 +181,7 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   const err = lintCard(title, body, (t) => ids.has(t));
   if (err.length) throw new Error(err.map((e) => `card: ${e}`).join("\n"));
   if (a.dry) return console.log(`${title}\n${body}`);
-  for (const p of art) stageArt(p);
+  for (const g of staged) g.copy();
   const dir = repoDir(s("repo")), f = join(tmpdir(), `decide-${process.pid}.md`);
   writeFileSync(f, body);
   const id = JSON.parse(bd(dir, "create", title, "-p", s("p") ?? (K === "Post-mortem" ? "3" : "2"), "-t", "decision", "-l", "human", "--body-file", f, "--json")).id as string;
