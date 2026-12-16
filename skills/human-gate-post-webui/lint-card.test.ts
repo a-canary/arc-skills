@@ -120,3 +120,14 @@ test("post-mortem card: Keep first, Change second, class and title together", ()
   const second = pm.replace('title="Change to Opus"', 'title="Revert to Opus"');
   expect(lintCard("[Post-mortem] Moved agent-pub reviews to Qwen", second).join(" ")).toContain("exactly two options");
 });
+
+test("<art> markup does not count toward the 900-char <decide> cap", () => {
+  const art = '<art kind="image" src="/webui/cards/0123abcd-a-very-long-chart-name-for-the-before-and-after-view.png" label="chart.png"/>';
+  const big = good.replace("</context>", " " + "y".repeat(250) + "</context>").replace("</decide>", art.repeat(3) + "</decide>");
+  expect(big.indexOf("</decide>") - big.indexOf("<decide>")).toBeGreaterThan(900);
+  expect(lintCard("[Design] Keep Qwen in the agent-pub container", big)).toEqual([]);
+  const long = good.replace("</context>", "x".repeat(600) + "</context>");
+  expect(lintCard("t", long.replace("</decide>", art + "</decide>")).join(" ")).toContain("max 900");
+  const body = good.replace("</decide>", `<art kind="image" src="/webui/c.png">${"z".repeat(600)}</art></decide>`);
+  expect(lintCard("t", body).join(" ")).toContain("max 900"); // an <art> body is reading load
+});

@@ -7,7 +7,7 @@
 //       high-level architecture, strategy or taste call (owner 2026-11-29); never --blocks, nobody waits on it
 //   bun decide.ts answers [--repo R] [--json]                                              answered cards, one line each
 //   bun decide.ts done <id> --reason "what you did" [--repo R]                            clear `decided`, close the gate
-// common: --adds A --context C --evidence E --latency L --meanwhile M --repo R -p 0-3 --blocks <your-bead> --replaces <old-gate> --dry --run <script>   (pin a root script for the Deploy Agent; see skills/deploy-agent)
+// common: --art F (≤3, image or .html, staged under /webui/cards) --adds A --context C --evidence E --latency L --meanwhile M --repo R -p 0-3 --blocks <your-bead> --replaces <old-gate> --dry --run <script>   (pin a root script for the Deploy Agent; see skills/deploy-agent)
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -39,17 +39,37 @@ export function pinRun(script: string, queueDir = process.env.DEPLOY_QUEUE_DIR ?
   if (copy) { mkdirSync(queueDir, { recursive: true }); copyFileSync(script, dest); }
   return `Run: ${dest} sha256: ${hex}`;
 }
-type Args = { _: string[]; opt: string[]; [k: string]: string | string[] | boolean };
+// --art <file>: the inbox (webui-studio decide.ts parseArts) renders only <art> inside <decide> whose src is
+// /webui/<seg>/… served from $ARC_WEBUI_ROOT (~/vault/webui). A disk path in Evidence shows the operator nothing.
+// SEG mirrors parseArts' SAME_SRC there; keep them in step.
+const SEG = "[A-Za-z0-9_-][A-Za-z0-9._-]*";
+const WEBUI_SRC = new RegExp(`^/webui/(?:${SEG}/)*${SEG}$`);
+export const artKind = (p: string) => (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(p) ? "image" : /\.html$/i.test(p) ? "html" : undefined);
+export function stageArt(p: string, root = process.env.ARC_WEBUI_ROOT ?? join(homedir(), "vault", "webui"), copy = true): string {
+  const kind = artKind(p);
+  if (!kind) throw new Error(`--art ${p}: want an image or .html file`);
+  const label = basename(p).replace(/[^A-Za-z0-9._-]/g, "_");
+  let src = p;
+  if (!p.startsWith("/webui/")) {
+    if (!existsSync(p)) throw new Error(`--art ${p}: no such file`); // never post a card whose artifact 404s
+    const name = `${createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 8)}-${label}`;
+    if (copy) { mkdirSync(join(root, "cards"), { recursive: true }); copyFileSync(p, join(root, "cards", name)); }
+    src = `/webui/cards/${name}`;
+  } else if (!WEBUI_SRC.test(p)) throw new Error(`--art ${p}: the inbox serves /webui/ paths of letters, digits and . _ - only, no segment starting with a dot`);
+  return `<art kind="${kind}" src="${src}" label="${label}"/>`;
+}
+
+type Args = { _: string[]; opt: string[]; art: string[]; [k: string]: string | string[] | boolean };
 
 export function parseArgs(argv: string[]): Args {
-  const a: Args = { _: [], opt: [] };
+  const a: Args = { _: [], opt: [], art: [] };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]!;
     if (!k.startsWith("-")) { a._.push(k); continue; }
     const key = k.replace(/^-+/, "");
     if (key === "dry" || key === "json") { a[key] = true; continue; }
     const v = argv[++i] ?? "";
-    if (key === "opt") a.opt.push(v); else a[key] = v;
+    if (key === "opt" || key === "art") a[key].push(v); else a[key] = v;
   }
   return a;
 }
@@ -60,7 +80,7 @@ const clean = (where: string, s: string) => {
   return s.trim();
 };
 
-export function buildCard(o: { q: string; opts: string[]; adds?: string; context?: string; evidence?: string; latency?: string; meanwhile?: string; replaces?: string }): string {
+export function buildCard(o: { q: string; opts: string[]; arts?: string[]; adds?: string; context?: string; evidence?: string; latency?: string; meanwhile?: string; replaces?: string }): string {
   if (!o.q.trim()) throw new Error("--q (or --do) is required");
   if (o.opts.length < 2 || o.opts.length > 4) throw new Error(`${o.opts.length} --opt, need 2-4`);
   const opts = o.opts.map((s, i) => {
@@ -75,7 +95,7 @@ export function buildCard(o: { q: string; opts: string[]; adds?: string; context
     ["Evidence", [o.evidence, o.replaces && `replaces ${o.replaces}`].filter(Boolean).join("; ")],
     ["Latency", o.latency], ["Meanwhile", o.meanwhile],
   ].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
-  return `<decide><q>${clean("q", o.q)}</q>${ctx}${opts.join("")}</decide>\n${tail.length ? "\n" + tail.join("\n") + "\n" : ""}`;
+  return `<decide><q>${clean("q", o.q)}</q>${ctx}${opts.join("")}${(o.arts ?? []).join("")}</decide>\n${tail.length ? "\n" + tail.join("\n") + "\n" : ""}`;
 }
 
 export const taskCard = (does: string) => {
@@ -138,14 +158,20 @@ function ask(a: Args, card: { q: string; opts: string[]; kind?: string }) {
   if (!K) throw new Error(`--kind is required: ${KINDS.join("|").toLowerCase()}`);
   if (K === "Post-mortem" && s("blocks")) throw new Error("a post-mortem never blocks: the decision is already acted on (drop --blocks)");
   const title = `[${K}] ${head}`;
-  const base = buildCard({ ...card, adds: s("adds"), context: s("context"), evidence: s("evidence"), latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
+  // An existing image/.html --evidence doubles as --art, so every caller's chart renders without changing callers.
+  const ev = s("evidence");
+  const art = a.art.length ? a.art : ev && artKind(ev) && existsSync(ev) ? [ev] : [];
+  if (art.length > 3) throw new Error(`${art.length} --art, max 3 (the inbox renders 3 groups)`);
+  const arts = art.map((p) => stageArt(p, undefined, !a.dry));
+  const base = buildCard({ ...card, arts, adds: s("adds"), context: s("context"), evidence: ev, latency: s("latency"), meanwhile: s("meanwhile"), replaces: s("replaces") });
   if (s("run") && !RUN_TITLE.test(card.opts[0] ?? "")) throw new Error('--run needs the first --opt titled "Run ..." (accept A runs the script)');
   if (s("run") && !runNeedsCard(readFileSync(s("run")!, "utf8"))) {
     throw new Error(`--run card refused: script crosses no human-only line, so no operator card is needed. Use: bun skills/deploy-agent/deploy-run.ts --grant <lead> --script ${resolve(s("run")!)} after a review CLEAR (repos-jedj)`);
   }
   const run = s("run") ? pinRun(s("run")!, undefined, !a.dry) : "";
   const body = run ? `${base}${base.endsWith("\n") ? "" : "\n"}\n${run}\n` : base;
-  const ids = ID_SHAPE.test(`${title}\n${body}`) ? realBeadIds() : new Set<string>();
+  // lintCard checks bead ids in the title and <q> only; scanning the body ran the slow bd scan for evidence paths and /webui/cards names
+  const ids = ID_SHAPE.test(`${title}\n${card.q}`) ? realBeadIds() : new Set<string>();
   ID_SHAPE.lastIndex = 0;
   const err = lintCard(title, body, (t) => ids.has(t));
   if (err.length) throw new Error(err.map((e) => `card: ${e}`).join("\n"));

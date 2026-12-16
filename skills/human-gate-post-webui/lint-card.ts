@@ -30,7 +30,9 @@ export function lintCard(title: string, body: string, isBead: (token: string) =>
   if (s < 0) return [...err, "no <decide> block: prose options get no buttons; no decision at all → not a human card (bd note your own bead)"];
   if (e < s) return [...err, "no </decide>"];
   const inner = body.slice(s + 8, e);
-  if (inner.length > 900) err.push(`<decide> block: ${inner.length} chars, max 900 (move evidence after </decide>)`);
+  // <art> tags are markup the inbox turns into pictures, not reading load; an <art> body is the group's text, so it counts.
+  const read = inner.replace(/<\/?art\b[^>]*>/g, "").length;
+  if (read > 900) err.push(`<decide> block: ${read} chars, max 900 (move evidence after </decide>)`);
 
   const qs = [...inner.matchAll(/<q>([\s\S]*?)<\/q>/g)].map((m) => m[1]!.trim());
   if (qs.length !== 1) err.push(`${qs.length} <q>, need exactly 1`);
