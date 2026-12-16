@@ -47,8 +47,9 @@ test("a lane-approve script is accepted by --run (the operator's own act)", () =
 });
 
 // cards/ sits at the arc-skills repo root; a copy of skills/ alone (workbench/shared) has none, so skip rather than fail there
-const hardened = join(import.meta.dir, "..", "..", "cards", "operator-unlocks-2026-12-05.sh");
-test.skipIf(!existsSync(hardened))("decide --run accepts the hardened operator-unlocks script", () => {
+const cards = join(import.meta.dir, "..", "..", "cards");
+const hardened = join(cards, "operator-unlocks-2026-12-05.sh");
+test.skipIf(!existsSync(cards))("decide --run accepts the hardened operator-unlocks script", () => {
   // the acceptance criterion, end to end: the cards/ script itself goes through the card path
   const r = spawnSync("bun", [decide, "ask", "--kind", "deploy", "--title", "Approve the lane-approve rows",
     "--q", "Approve the lane-approve rows that free root today?",
