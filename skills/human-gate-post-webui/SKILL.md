@@ -95,7 +95,7 @@ bun $D task --repo <repo> --title "<the task, plain words>" --context "<Problem>
 bun $D text --repo <repo> --kind design --title "<what you need>" --context "<Problem>" --q "<question>?" --default "<what you do if skipped>" ...   # typed answer arrives in the reply note
 ```
 
-The first `--opt` is the recommendation (`rec="1"`). `--dry` prints the card without posting.
+The first `--opt` is the recommendation (`rec="1"`). `--dry` prints the card and the bead db it would post to, without posting; a `--repo` with no bead db fails there too.
 `--art <file>` (up to 3; image or `.html`) puts a chart or page inline on the card: decide.ts copies it to `~/vault/webui/cards/` and writes the `<art>` the inbox renders. With no `--art`, an image or `.html` `--evidence` file counts as one.
 
 **After posting, verify the card is visible before telling anyone it is up.** Run `bd -C <db> show <id>` with the db path explicit (e.g. `bd -C ~/repos/<repo> show <id>`), not a bare `bd show <id>`. Two bead databases can share a prefix; a bare `bd show` from ~/repos cannot see ~/repos/<repo>. **Confirm `LABELS: human` (or assignee a-canary) and NOT `decided`.** A card labelled `decided` with no `human` label is invisible to /inbox (repos-m1ft3: three trading PRs sat hidden tonight because of it). decide.ts now asserts this on post and exits non-zero if it fails.
