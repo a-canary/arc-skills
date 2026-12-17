@@ -9,9 +9,9 @@ Add arc-skills-specific rules below this line only.
 
 ## Repo rules
 
-- Skills are the unit of distribution: one skill per directory under `skills/`,
-  SKILL.md ≤ ~100 lines (split via /decompose-skill beyond that).
-- The live tree IS the running state — pi loads skills from this checkout, so
+- Skills no longer live here: their only home is the workbench studio repo's
+  `shared/skills/` (loaded via `~/.claude/skills`). Change skills there, not here.
+- The live tree IS the running state — cron runs `bin/` from this checkout, so
   uncommitted drift changes behavior. Commit or revert deliberately.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:970c3bf2 -->
