@@ -2,7 +2,7 @@
 
 Canonical source of always-on agent rules. Git-tracked. Loaded once per
 session via each harness's user-level config symlink (`~/.pi/agent/AGENTS.md`,
-`~/.claude/CLAUDE.md`, … → this file; see skills/install-behavioral-rules).
+`~/.claude/CLAUDE.md`, … → this file; see ~/.claude/skills/install-behavioral-rules).
 Deliberately NOT named AGENTS.md/CLAUDE.md: any walk-up context file carrying
 this content would double-inject it. Repo-level AGENTS.md files are thin
 pointers or repo-scoped rules only — never copies of this file.
@@ -58,7 +58,7 @@ At session start, load these files into the system prompt:
   conversation dump — extract only what you need via `jq`/`grep` piped to a file,
   or read the specific line range. (Was ~56% of 2026-08-26 measured token waste.)
 - **Don't load what you won't cite.** Name the fact before pulling.
-- **Collapse screenshots before VLM ingestion.** Use `arc-skills/skills/img-collapse/img-collapse` for screenshots >500px tall or with large uniform regions. Measure before/after; use collapsed if it saves tokens without losing detail.
+- **Collapse screenshots before VLM ingestion.** Use `~/.claude/skills/img-collapse/img-collapse` for screenshots >500px tall or with large uniform regions. Measure before/after; use collapsed if it saves tokens without losing detail.
 - **Measure before you change.** Baseline + delta. State both.
 - **Read tool output literally before hypothesizing.** Dates outside query
   window = nothing newer.
@@ -121,12 +121,12 @@ At session start, load these files into the system prompt:
   git-clean after fs-sharing.
 - **/counsel over asking.** Decision fork → run /counsel, execute verdict.
 - **Every operator ask is a /decide card (operator ruling 2026-11-07).** Always on, every agent, attached or AFK.
-  Any question, decision, approval, design or grilling question, or task only a human can do is posted in the same turn as a `human` bead via `bun ~/repos/arc-skills/skills/human-gate-post-webui/decide.ts ask|task`.
+  Any question, decision, approval, design or grilling question, or task only a human can do is posted in the same turn as a `human` bead via `bun ~/.claude/skills/human-gate-post-webui/decide.ts ask|task`.
   The wrapper enforces the strict `<decide>` schema (one question, 2-4 options with gain and cost, the recommendation first) and refuses a card that fails the lint.
   Never ask in chat, never AskUserQuestion; a question typed into chat counts as never asked.
   Post, then keep working elsewhere: "wait for the verdict" below means hold that one action, never stall.
   Read replies with `decide.ts answers` at the start of each turn or tick; close each handled card with `decide.ts done`.
-  Guidelines (filter, latency test, card rules): skills/human-gate-post-webui.
+  Guidelines (filter, latency test, card rules): ~/.claude/skills/human-gate-post-webui.
 - **Don't ask to do work.** Idle time > wasted effort. If a next step aligns
   with mission/instructions, take it — don't ask permission. Prefer reversible
   paths (git branch over rebase, trash over rm, new file over in-place edit,

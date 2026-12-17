@@ -8,19 +8,15 @@ Every skill here earns its slot: clear purpose, distinct value, no overlap. Lift
 - [a-canary/arc-agents](https://github.com/a-canary/arc-agents) — SQLite-ledger agent harness; one optional `task-delegation`/`event-bus` binding target for `/director`, never a hard dependency
 - [a-canary/webui](https://github.com/a-canary/webui) — developer portal/dashboard; reads `/director`'s `.arc/local-dev-dash/main.html` contract
 
-## Layout
+## Where the skills live
 
-```
-skills/
-├── <skill-name>/
-│   ├── SKILL.md      # the skill itself
-│   ├── SETUP.md      # (only if the skill needs machine side-effects) opt-in hook/cron install + reversal
-│   └── SOURCE.md     # (lifted skills only) attribution + license
-```
+The skills no longer live in this repo.
+Their only home is `shared/skills/` in the owner's local workbench studio repo (not published), which agents load through `~/.claude/skills`.
+Change a skill there, by a commit to that repo; skill PRs to this repo are no longer taken.
+The catalog below still describes them.
+This repo keeps the global rules (`GLOBAL-RULES.md`), the cron scripts in `bin/`, and the doc-drift guard, which now reads the skills home.
 
-Single-deep. No nesting, no plugins, no bundled binaries.
-
-Most skills are pure markdown — making them visible *is* the install. A few need a hook or cron entry to work by default; those carry a `SETUP.md` next to their `SKILL.md`. The skill stays fully usable without it — `SETUP.md` only makes its behavior apply *automatically*.
+Each skill is one directory: `SKILL.md`, plus `SETUP.md` when it needs a hook or cron entry to apply automatically, plus `SOURCE.md` for lifted skills (attribution and license).
 
 ## Vocabulary
 
@@ -117,15 +113,15 @@ match the live install, private infra refs violating curation principle #3).
 The self-heal loops (`/dream`, `/token-waste`, recency-gate) scope to the file
 they identified and have not caught this drift shape in practice.
 
-`bin/arc-skills-doc-drift.sh` is a grep test that fails on four known
-falsified-claim patterns in `skills/*/SKILL.md` and `skills/*/SETUP.md`,
+`bin/arc-skills-doc-drift.sh` is a grep test that fails on two known
+falsified-claim patterns in the skills home's `*/SKILL.md` and `*/SETUP.md`
+(`$SKILLS_DIR`, default `~/.claude/skills`),
 plus one on-disk shape check:
 
 1. `model: minimax` in skill markdown where the matching `agents/*.md` says
    `model: haiku` (the collector.md / SKILL.md wiring-claim drift).
 2. `claude --bg` in any SKILL.md / SETUP.md (the live install is `claude -p`).
-3. `home-lab-1` in any SKILL.md / SETUP.md (private infra; curation principle #3).
-4. Embedded git worktree under `.claude/worktrees/`. The `.gitignore` keeps new
+3. Embedded git worktree under `.claude/worktrees/`. The `.gitignore` keeps new
    ones untracked but does not catch one already on disk; a clean
    `git status` should never list anything under that path. (Pattern source:
    #17 / 4bdd21d — axi-coding-standard survived a squash-merge as 1.2M of dirt.)

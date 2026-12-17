@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Test that all agent mode declarations are consistent and parseable."""
+import os
 import re
 import sys
 from pathlib import Path
 
-SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
+# Skills left this repo; read the skills home (SKILLS_DIR, default ~/.claude/skills).
+SKILLS_DIR = Path(os.environ.get("SKILLS_DIR", Path.home() / ".claude" / "skills"))
 expected = {
     "director": ["director/SKILL.md", "director/sys_director.md"],
     "driver": ["driver/SKILL.md", "driver/sys_driver.md"],
