@@ -83,5 +83,47 @@ mkrepo failing
 nightly ATTACKS 'echo c1 > c; : > .git/index.lock'
 chk "incomplete logged"  "$(logged 'REVERT INCOMPLETE')" 1
 
+# 6. no snapshot (no HEAD): the repo is reported and left entirely alone
+R="$T/nohead/repo"; L="$T/nohead/logs"; mkdir -p "$R" "$L"; g init -q
+echo mine > "$R/u"
+nightly ATTACKS 'echo n1 > n'
+chk "snapshot failure logged"   "$(logged 'gate-snapshot-repo' | grep -c '^[1-9]')" 1
+chk "unsnapshotted dirt kept"   "$(cat "$R/u")" mine
+chk "unsnapshotted stage kept"  "$(cat "$R/n")" n1
+
+# 7. no quarantine copy, no revert
+mkrepo nocopy
+: > "$L/gate-quarantine"   # a file where the directory must go
+nightly ATTACKS 'echo c1 > c; echo n1 > n'
+chk "uncopied edit kept"  "$(cat "$R/c")" c1
+chk "uncopied add kept"   "$(cat "$R/n")" n1
+chk "nocopy incomplete"   "$(logged 'REVERT INCOMPLETE')" 1
+
+# 8. a path both the stage and someone else committed is left alone and logged
+mkrepo overlap
+nightly ATTACKS 'echo a1 > a; git commit -qam stage; echo a2 > a; GIT_COMMITTER_NAME=other git commit -qam foreign'
+chk "overlap kept"    "$(g show HEAD:a)" a2
+chk "overlap logged"  "$(logged 'also committed by someone else')" 1
+
+# 9. a refused revert commit is reported
+mkrepo refused
+# the stage commits, then signing is broken so the gate's own commit fails
+nightly ATTACKS 'echo a1 > a; git commit -qam stage; git config commit.gpgsign true; git config gpg.program false'
+chk "refused commit logged"  "$(logged 'revert commit)')" 1
+
+# 10. a reviewer that reads stdin does not end the loop over repos
+mkrepo two-a; A="$R"; mkrepo two-b; B="$R"; L="$T/two-b/logs"
+cat > "$T/pi" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"defense gate"*) cat >/dev/null; echo "VERDICT: ATTACKS" ;;
+  *" /dream") echo c1 > "$A/c"; echo c1 > "$B/c" ;;
+esac
+EOF
+PI="$T/pi" GAPS="$T/gaps.py" LOG_DIR="$L" GATE_REPOS="$A $B" \
+  bash "$REPO_ROOT/bin/nightly-self-improve.sh" </dev/null >/dev/null 2>&1
+chk "first repo reverted"   "$(cat "$A/c")" c0
+chk "second repo reverted"  "$(cat "$B/c")" c0
+
 [ "$fail" = 0 ] && echo ok
 exit "$fail"

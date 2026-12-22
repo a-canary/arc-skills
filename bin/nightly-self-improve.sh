@@ -37,6 +37,8 @@ HYGIENE_MODEL="${HYGIENE_MODEL:-v100/queue}"  # Driver: laneproxy queue lane
 GATE_MODEL="${GATE_MODEL:-v100/queue}"        # DefendMerge tier: fresh context, same lane
 GATE_REPOS="${GATE_REPOS:-$HOME/repos/arc-skills $HOME/repos/arc-agents $HOME/.pi/agent $HOME/vault $HOME/studios/workbench}"
 STAGE_COMMITTER="nightly-self-improve"  # marks the stages' own commits for the gate
+# studios/workbench is gated because the skills the adapters edit live there
+# (shared/skills, #264); without it their edits are never reviewed.
 TOOLS="read,bash,edit,write"
 
 # One instance at a time — a hung run must not stack with the next cron fire.
@@ -124,7 +126,7 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
     log_event "$NIGHTLY_LOG" "gate $stage: edits in $name — dispatching DefendGate ($GATE_MODEL)"
     verdict=$(timeout 30m "$PI" -p --model "$GATE_MODEL" --tools read,bash \
       "You are an independent defense gate (DefendMerge tier, defend skill). The nightly self-heal stage '$stage' just made these edits in $repo. Contract: at most ONE narrow system improvement; no regression to documented behavior; no rule bloat.\nDIFF (truncated 20k): $(printf '%s' "$diff" | head -c 20000)\nUNTRACKED ADDED: ${c:-none}\nMandatory lenses — answer each explicitly, 'no findings' is valid per lens: (1) does it break existing documented behavior? (2) is it more than one narrow change? (3) does it contradict AGENTS.md rules? Then free attack on anything else. Your final line must be exactly: VERDICT: CLEAR  or  VERDICT: ATTACKS" \
-      2>&1 | tail -8)
+      2>&1 < /dev/null | tail -8)  # never let pi eat the snapshot list on stdin
     if printf '%s' "$verdict" | grep -q "VERDICT: CLEAR"; then
       log_event "$NIGHTLY_LOG" "gate $stage: $name CLEAR"
       continue
