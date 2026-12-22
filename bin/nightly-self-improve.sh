@@ -32,10 +32,11 @@ _lib="$SCRIPT_DIR/lib/log-event.sh"
 LOG_DIR="${LOG_DIR:-$HOME/.cache/arc-hygiene}"   # overridable for stub tests
 mkdir -p "$LOG_DIR"
 NIGHTLY_LOG="$LOG_DIR/nightly.log"
-PI="${PI:-/usr/local/lib/node_modules/node/bin/pi}"  # overridable for stub tests
-HYGIENE_MODEL="${HYGIENE_MODEL:-arc-proxy/driver}"  # Driver: proxy route (e103 Bonsai > eVeles Qwen)
-GATE_MODEL="${GATE_MODEL:-arc-proxy/driver}"        # DefendMerge tier: fresh context, proxy route
-GATE_REPOS="${GATE_REPOS:-$HOME/repos/arc-skills $HOME/repos/arc-agents $HOME/.pi/agent $HOME/vault}"
+PI="${PI:-$HOME/.local/bin/pi}"  # overridable for stub tests
+HYGIENE_MODEL="${HYGIENE_MODEL:-v100/queue}"  # Driver: laneproxy queue lane
+GATE_MODEL="${GATE_MODEL:-v100/queue}"        # DefendMerge tier: fresh context, same lane
+GATE_REPOS="${GATE_REPOS:-$HOME/repos/arc-skills $HOME/repos/arc-agents $HOME/.pi/agent $HOME/vault $HOME/studios/workbench}"
+STAGE_COMMITTER="nightly-self-improve"  # marks the stages' own commits for the gate
 TOOLS="read,bash,edit,write"
 
 # One instance at a time — a hung run must not stack with the next cron fire.
@@ -50,7 +51,7 @@ run() {  # run() <skill> <logfile>
   # 240m: slow local lane (single-slot box, minutes per idle prompt, queue-wait
   # when the box is busy). dream is incremental (processed.json) so a
   # timeout-killed run resumes next night.
-  timeout 240m "$PI" -p --model "$HYGIENE_MODEL" --tools $TOOLS "/$1" \
+  GIT_COMMITTER_NAME="$STAGE_COMMITTER" timeout 240m "$PI" -p --model "$HYGIENE_MODEL" --tools $TOOLS "/$1" \
     >> "$LOG_DIR/$2" 2>&1
   local c=$?
   log_event "$NIGHTLY_LOG" "$1 exit=$c"
@@ -60,67 +61,97 @@ run() {  # run() <skill> <logfile>
 
 # Defense gate (defend skill, DefendMerge tier): independent fresh-context model
 # attacks the stage's edits before they stand. Adapters commit their own single
-# edit; the gate reviews only the stage's own paths and reverts them on ATTACKS
-# (files the stage added are moved to /tmp, never deleted).
-# Pre-existing dirt (repos-a821l, 2026-12-17): other agents edit these repos
-# (vault, arc-skills) concurrently, so a path that was modified, staged or
-# untracked before the stage is not the stage's. It is never reset, checked out
-# or moved, even if the stage touched it too (then it is logged and kept).
-# ponytail: a path another agent dirties DURING the stage reads as the stage's;
-# a per-stage lock on the repo would close that, add if it ever bites.
-dirt() {  # dirt <repo> — "path<TAB>size mtime" per modified, staged or untracked path
-  git -C "$1" -c core.quotepath=off status --porcelain=v1 -uall --no-renames | cut -c4- | sort -u |
-    while IFS= read -r p; do printf '%s\t%s\n' "$p" "$(stat -c '%s %Y' "$1/$p" 2>/dev/null || echo gone)"; done
+# edit; the gate reviews only the stage's own paths and reverts them on ATTACKS.
+# Other agents edit these repos (vault, workbench) concurrently (repos-a821l):
+#   - a path dirty before the stage is not the stage's: never reverted (logged);
+#   - a commit without the stage's committer name is someone else's: its paths
+#     are never reverted;
+#   - history is never rewritten: stage commits are undone by one new commit;
+#   - every reverted file is first copied to $LOG_DIR/gate-quarantine.
+# ponytail: an uncommitted edit another agent makes DURING the stage reads as the
+# stage's; its quarantine copy is the recovery. A per-stage repo lock would close
+# that, add if it ever bites.
+# All path lists are NUL-delimited so spaces and non-ASCII names compare equal.
+dirt() {  # dirt <repo> — "size mtime<TAB>path" per modified, staged or untracked path
+  git -C "$1" status -z --porcelain=v1 -uall --no-renames | while IFS= read -r -d '' e; do
+    printf '%s\t%s\0' "$(stat -c '%s %Y' -- "$1/${e:3}" 2>/dev/null || echo gone)" "${e:3}"
+  done
 }
 snap_heads() {
-  local repo n=0
+  local repo pre n=0
   : > "${SNAP_FILE}"
   for repo in $GATE_REPOS; do
-    [ -d "$repo/.git" ] || continue
+    [ -e "$repo/.git" ] || continue
     n=$((n + 1))
-    dirt "$repo" > "${SNAP_FILE}.$n"
-    echo "$repo $(git -C "$repo" rev-parse HEAD) $n" >> "${SNAP_FILE}"
+    # no snapshot = no protection list: leave that repo entirely alone
+    if pre=$(git -C "$repo" rev-parse HEAD) && dirt "$repo" > "${SNAP_FILE}.$n"; then
+      echo "$repo $pre $n" >> "${SNAP_FILE}"
+    else
+      log_fail "$NIGHTLY_LOG" "gate-snapshot-$(basename "$repo")" 1
+    fi
   done
 }
 gate() {  # gate <stage> — call after run(); no-op when the stage changed nothing of its own
-  local stage="$1" repo pre n snap prot now cur committed mine touched added diff verdict q
+  local stage="$1" repo pre n e p c who name verdict q diff touched failed added
   while read -r repo pre n; do
-    snap="${SNAP_FILE}.$n"; prot="$snap.paths"; cut -f1 "$snap" > "$prot"
-    now=$(git -C "$repo" rev-parse HEAD)
-    cur=$(dirt "$repo")
-    committed=""
-    [ "$now" != "$pre" ] && committed=$(git -C "$repo" -c core.quotepath=off diff --name-only --no-renames "$pre" "$now")
-    # the stage's own paths: committed or dirty now, and not dirty before the stage
-    mine=$( { printf '%s\n' "$committed"; printf '%s\n' "$cur" | cut -f1; } | grep -v '^$' | sort -u | grep -vxF -f "$prot")
-    # pre-existing dirt the stage changed (size/mtime moved, or committed): kept
-    touched=$( { printf '%s\n' "$cur" | grep -vxF -f "$snap" | cut -f1; printf '%s\n' "$committed"; } | grep -v '^$' | sort -u | grep -xF -f "$prot")
-    [ -n "$touched" ] && log_event "$NIGHTLY_LOG" "gate $stage: $(basename "$repo") changed pre-existing dirty paths (kept, never reverted): $(printf '%s ' $touched | head -c 300)"
-    [ -n "$mine" ] || continue
-    added=$(printf '%s\n' "$mine" | while IFS= read -r p; do git -C "$repo" cat-file -e "$pre:$p" 2>/dev/null || echo "$p"; done)
-    diff=$(printf '%s\n' "$mine" | xargs -d '\n' git -C "$repo" diff "$pre" --)
-    log_event "$NIGHTLY_LOG" "gate $stage: edits in $(basename "$repo") — dispatching DefendGate ($GATE_MODEL)"
+    name=$(basename "$repo")
+    local -A before=() foreign=() committed=() mine=() touched=() added=()
+    local undo=()
+    while IFS= read -r -d '' e; do before["${e#*$'\t'}"]="${e%%$'\t'*}"; done < "${SNAP_FILE}.$n"
+    while read -r c who; do
+      while IFS= read -r -d '' p; do
+        if [ "$who" = "$STAGE_COMMITTER" ]; then committed["$p"]=1; else foreign["$p"]=1; fi
+      done < <(git -C "$repo" diff-tree -r -z --no-commit-id --name-only --no-renames "$c")
+    done < <(git -C "$repo" log --format='%H %cn' "$pre..HEAD")
+    for p in "${!committed[@]}"; do
+      if [ -n "${before[$p]+x}" ]; then touched["$p"]=1; else mine["$p"]=1; fi
+    done
+    while IFS= read -r -d '' e; do
+      p="${e#*$'\t'}"
+      if [ -z "${before[$p]+x}" ]; then mine["$p"]=1
+      elif [ "${before[$p]}" != "${e%%$'\t'*}" ]; then touched["$p"]=1; fi
+    done < <(dirt "$repo")
+    for p in "${!foreign[@]}"; do
+      [ -n "${committed[$p]+x}" ] && log_event "$NIGHTLY_LOG" "gate $stage: $name $p also committed by someone else, not reverted"
+      unset 'mine[$p]'
+    done
+    c="${!touched[*]}"
+    [ -n "$c" ] && log_event "$NIGHTLY_LOG" "gate $stage: $name changed pre-existing dirty paths (kept, never reverted): ${c:0:300}"
+    [ "${#mine[@]}" -gt 0 ] || continue
+    for p in "${!mine[@]}"; do git -C "$repo" cat-file -e "$pre:$p" 2>/dev/null || added["$p"]=1; done
+    c="${!added[*]}"
+    diff=$(git -C "$repo" --literal-pathspecs diff "$pre" -- "${!mine[@]}")
+    log_event "$NIGHTLY_LOG" "gate $stage: edits in $name — dispatching DefendGate ($GATE_MODEL)"
     verdict=$(timeout 30m "$PI" -p --model "$GATE_MODEL" --tools read,bash \
-      "You are an independent defense gate (DefendMerge tier, defend skill). The nightly self-heal stage '$stage' just made these edits in $repo. Contract: at most ONE narrow system improvement; no regression to documented behavior; no rule bloat.\nDIFF (truncated 20k): $(printf '%s' "$diff" | head -c 20000)\nUNTRACKED ADDED: ${added:-none}\nMandatory lenses — answer each explicitly, 'no findings' is valid per lens: (1) does it break existing documented behavior? (2) is it more than one narrow change? (3) does it contradict AGENTS.md rules? Then free attack on anything else. Your final line must be exactly: VERDICT: CLEAR  or  VERDICT: ATTACKS" \
+      "You are an independent defense gate (DefendMerge tier, defend skill). The nightly self-heal stage '$stage' just made these edits in $repo. Contract: at most ONE narrow system improvement; no regression to documented behavior; no rule bloat.\nDIFF (truncated 20k): $(printf '%s' "$diff" | head -c 20000)\nUNTRACKED ADDED: ${c:-none}\nMandatory lenses — answer each explicitly, 'no findings' is valid per lens: (1) does it break existing documented behavior? (2) is it more than one narrow change? (3) does it contradict AGENTS.md rules? Then free attack on anything else. Your final line must be exactly: VERDICT: CLEAR  or  VERDICT: ATTACKS" \
       2>&1 | tail -8)
     if printf '%s' "$verdict" | grep -q "VERDICT: CLEAR"; then
-      log_event "$NIGHTLY_LOG" "gate $stage: $(basename "$repo") CLEAR"
-    else
-      # HEAD only: index and worktree stay, so pre-existing dirt the stage
-      # committed is uncommitted again, as it was; then restore the stage's paths.
-      [ "$now" != "$pre" ] && git -C "$repo" reset -q --soft "$pre"
-      q="/tmp/gate-quarantine-$(date +%s)/$(basename "$repo")"
-      printf '%s\n' "$mine" | while IFS= read -r p; do
-        if git -C "$repo" cat-file -e "$pre:$p" 2>/dev/null; then
-          git -C "$repo" checkout -q "$pre" -- "$p"
-        else  # the stage added it: unstage, then move it aside
-          git -C "$repo" rm -q --cached --ignore-unmatch -- "$p"
-          if [ -e "$repo/$p" ]; then mkdir -p "$q/$(dirname "$p")" && mv "$repo/$p" "$q/$p"; fi
-        fi
-      done
-      [ -n "$added" ] && log_event "$NIGHTLY_LOG" "gate $stage: $(basename "$repo") stage-added files moved to $q"
-      log_fail "$NIGHTLY_LOG" "gate-$stage-$(basename "$repo")" 1
-      log_event "$NIGHTLY_LOG" "gate $stage: $(basename "$repo") ATTACKS — reverted. $(printf '%s' "$verdict" | tr '\n' ' ' | tail -c 400)"
+      log_event "$NIGHTLY_LOG" "gate $stage: $name CLEAR"
+      continue
     fi
+    q="$LOG_DIR/gate-quarantine/$(date +%s)-$$-$stage/$name"
+    failed=""
+    for p in "${!mine[@]}"; do
+      # copy first; no copy, no revert
+      if [ -e "$repo/$p" ] || [ -L "$repo/$p" ]; then
+        mkdir -p "$q/$(dirname -- "$p")" && cp -a -- "$repo/$p" "$q/$p" || { failed+="$p "; continue; }
+      fi
+      if [ -z "${added[$p]+x}" ]; then
+        git -C "$repo" --literal-pathspecs checkout -q "$pre" -- "$p" || { failed+="$p "; continue; }
+      else  # the stage added it: unstage, then remove (the copy is in quarantine)
+        git -C "$repo" --literal-pathspecs rm -q --cached --ignore-unmatch -- "$p" &&
+          rm -f -- "$repo/$p" || { failed+="$p "; continue; }
+      fi
+      [ -n "${committed[$p]+x}" ] && undo+=("$p")
+    done
+    if [ "${#undo[@]}" -gt 0 ]; then
+      git -C "$repo" --literal-pathspecs commit -q -m "revert(nightly): gate ATTACKS on stage $stage" -- "${undo[@]}" ||
+        failed+="(revert commit) "
+    fi
+    log_fail "$NIGHTLY_LOG" "gate-$stage-$name" 1
+    c="reverted"
+    [ -n "$failed" ] && c="REVERT INCOMPLETE: ${failed:0:300}"
+    log_event "$NIGHTLY_LOG" "gate $stage: $name ATTACKS — $c (copies in $q). $(printf '%s' "$verdict" | tr '\n' ' ' | tail -c 400)"
   done < "${SNAP_FILE}"
 }
 
