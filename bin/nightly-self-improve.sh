@@ -103,25 +103,32 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
       log_event "$NIGHTLY_LOG" "gate $stage: $name HEAD no longer contains $pre — NOT reviewed, nothing reverted"
       continue
     fi
-    local -A before=() foreign=() committed=() mine=() touched=() added=()
-    local undo=()
+    local -A before=() foreign=() committed=() mine=() touched=() added=() still=() seen=()
+    local undo=() bad="" head
+    # a listing that failed is never "nothing to review"
+    dirt "$repo" > "${SNAP_FILE}.now" || bad=1
+    git -C "$repo" log --format='%H %cn' "$pre..HEAD" > "${SNAP_FILE}.log" || bad=1
     while IFS= read -r -d '' e; do before["${e#*$'\t'}"]="${e%%$'\t'*}"; done < "${SNAP_FILE}.$n"
     while read -r c who; do
+      git -C "$repo" diff-tree -r -z --no-commit-id --name-only --no-renames "$c" > "${SNAP_FILE}.tree" || bad=1
       while IFS= read -r -d '' p; do
         if [ "$who" = "$STAGE_COMMITTER" ]; then committed["$p"]=1; else foreign["$p"]=1; fi
-      done < <(git -C "$repo" diff-tree -r -z --no-commit-id --name-only --no-renames "$c")
-    done < <(git -C "$repo" log --format='%H %cn' "$pre..HEAD")
+      done < "${SNAP_FILE}.tree"
+    done < "${SNAP_FILE}.log"
+    if [ -n "$bad" ]; then
+      log_fail "$NIGHTLY_LOG" "gate-$stage-$name-listing" 1
+      log_event "$NIGHTLY_LOG" "gate $stage: $name git listing failed — NOT reviewed, nothing reverted"
+      continue
+    fi
     for p in "${!committed[@]}"; do
       if [ -n "${before[$p]+x}" ]; then touched["$p"]=1; else mine["$p"]=1; fi
     done
     while IFS= read -r -d '' e; do
-      p="${e#*$'\t'}"
+      p="${e#*$'\t'}"; still["$p"]=1
       if [ -z "${before[$p]+x}" ]; then mine["$p"]=1
       elif [ "${before[$p]}" != "${e%%$'\t'*}" ]; then touched["$p"]=1; fi
-    done < <(dirt "$repo")
+    done < "${SNAP_FILE}.now"
     # pre-existing dirt that is no longer dirty (discarded or stashed) is reported
-    local -A still=()
-    while IFS= read -r -d '' e; do still["${e#*$'\t'}"]=1; done < <(dirt "$repo")
     for p in "${!before[@]}"; do [ -n "${still[$p]+x}" ] || touched["$p"]=1; done
     [ "${#foreign[@]}" -gt 0 ] && log_event "$NIGHTLY_LOG" "gate $stage: $name ${#foreign[@]} path(s) committed without the stage's committer name, not reviewed"
     for p in "${!foreign[@]}"; do
@@ -133,7 +140,14 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
     [ "${#mine[@]}" -gt 0 ] || continue
     for p in "${!mine[@]}"; do git -C "$repo" cat-file -e "$pre:$p" 2>/dev/null || added["$p"]=1; done
     c="${!added[*]}"; c="${c:0:2000}"  # one argv string: keep it bounded
-    diff=$(git -C "$repo" --literal-pathspecs diff "$pre" -- "${!mine[@]}")
+    if ! diff=$(git -C "$repo" --literal-pathspecs diff "$pre" -- "${!mine[@]}"); then
+      log_fail "$NIGHTLY_LOG" "gate-$stage-$name-diff" 1
+      log_event "$NIGHTLY_LOG" "gate $stage: $name git diff failed — NOT reviewed, nothing reverted"
+      continue
+    fi
+    # the review takes minutes: remember what was reviewed, revert only that
+    head=$(git -C "$repo" rev-parse HEAD)
+    for p in "${!mine[@]}"; do seen["$p"]=$(stat -c '%s %y' -- "$repo/$p" 2>/dev/null || echo gone); done
     log_event "$NIGHTLY_LOG" "gate $stage: edits in $name — dispatching DefendGate ($GATE_MODEL)"
     verdict=$(timeout 30m "$PI" -p --model "$GATE_MODEL" --tools read,bash \
       "You are an independent defense gate (DefendMerge tier, defend skill). The nightly self-heal stage '$stage' just made these edits in $repo. Contract: at most ONE narrow system improvement; no regression to documented behavior; no rule bloat.\nDIFF (truncated 20k): $(printf '%s' "$diff" | head -c 20000)\nUNTRACKED ADDED: ${c:-none}\nMandatory lenses — answer each explicitly, 'no findings' is valid per lens: (1) does it break existing documented behavior? (2) is it more than one narrow change? (3) does it contradict AGENTS.md rules? Then free attack on anything else. Your final line must be exactly: VERDICT: CLEAR  or  VERDICT: ATTACKS" \
@@ -146,6 +160,10 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
     q="$LOG_DIR/gate-quarantine/$(date +%s)-$$-$stage/$name"
     failed=""
     for p in "${!mine[@]}"; do
+      if [ "$(stat -c '%s %y' -- "$repo/$p" 2>/dev/null || echo gone)" != "${seen[$p]}" ] ||
+        ! c=$(git -C "$repo" --literal-pathspecs log --format=%H "$head..HEAD" -- "$p") || [ -n "$c" ]; then
+        failed+="$p(changed during review) "; continue
+      fi
       # copy first; no copy, no revert
       if [ -e "$repo/$p" ] || [ -L "$repo/$p" ]; then
         mkdir -p "$q/$(dirname -- "$p")" && cp -a -- "$repo/$p" "$q/$p" || { failed+="$p "; continue; }

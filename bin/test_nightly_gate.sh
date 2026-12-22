@@ -146,5 +146,25 @@ mkrepo echoed
 nightly 'CLEAR  or  VERDICT: ATTACKS' 'echo c1 > c'
 chk "echoed instruction reverts"  "$(cat "$R/c")" c0
 
+# 14. a path someone edits while the reviewer runs is not reverted over
+mkrepo window
+cat > "$T/pi" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *"defense gate"*) echo theirs-now > "$R/c"; echo "VERDICT: ATTACKS" ;;
+  *" /dream") echo c1 > "$R/c"; echo n1 > "$R/n" ;;
+esac
+EOF
+PI="$T/pi" GAPS="$T/gaps.py" LOG_DIR="$L" GATE_REPOS="$R" \
+  bash "$REPO_ROOT/bin/nightly-self-improve.sh" </dev/null >/dev/null 2>&1
+chk "late edit kept"        "$(cat "$R/c")" theirs-now
+chk "untouched add reverted" "$(there "$R/n")" gone
+chk "late edit reported"    "$(logged 'changed during review')" 1
+
+# 15. a failed git listing is reported, not read as "nothing changed"
+mkrepo broken
+nightly ATTACKS 'echo c1 > c; echo junk > .git/index'
+chk "listing failure logged" "$(logged 'git listing failed')" 1
+
 [ "$fail" = 0 ] && echo ok
 exit "$fail"
