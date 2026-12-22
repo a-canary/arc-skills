@@ -125,5 +125,26 @@ PI="$T/pi" GAPS="$T/gaps.py" LOG_DIR="$L" GATE_REPOS="$A $B" \
 chk "first repo reverted"   "$(cat "$A/c")" c0
 chk "second repo reverted"  "$(cat "$B/c")" c0
 
+# 11. a moved branch is reported, never silently passed
+mkrepo moved; echo a1 > "$R/a"; g commit -qam second
+nightly ATTACKS 'git reset -q --hard HEAD~1'
+chk "moved HEAD logged"  "$(logged 'NOT reviewed')" 1
+
+# 12. a symlink is copied as a link; a file that cannot be removed is reported
+mkrepo link; mkdir "$R/sub"; echo k > "$R/sub/k"; g add sub; g commit -qm sub
+nightly ATTACKS 'ln -s a l; echo n1 > sub/n; chmod a-w sub'
+chmod u+w "$R/sub"
+chk "symlink removed"        "$(there "$R/l")" gone
+chk "symlink copy is a link" "$(find "$L/gate-quarantine" -name l -type l | wc -l)" 1
+chk "unremovable reported"   "$(logged 'REVERT INCOMPLETE')" 1
+
+# 13. vanished pre-existing dirt is logged; an echoed CLEAR instruction is no verdict
+mkrepo vanish; echo b-dirty > "$R/b"
+nightly 'ATTACKS' 'git checkout -q -- b'
+chk "vanished dirt logged"  "$(logged 'pre-existing dirty paths (kept')" 1
+mkrepo echoed
+nightly 'CLEAR  or  VERDICT: ATTACKS' 'echo c1 > c'
+chk "echoed instruction reverts"  "$(cat "$R/c")" c0
+
 [ "$fail" = 0 ] && echo ok
 exit "$fail"

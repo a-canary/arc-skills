@@ -32,9 +32,9 @@ _lib="$SCRIPT_DIR/lib/log-event.sh"
 LOG_DIR="${LOG_DIR:-$HOME/.cache/arc-hygiene}"   # overridable for stub tests
 mkdir -p "$LOG_DIR"
 NIGHTLY_LOG="$LOG_DIR/nightly.log"
-PI="${PI:-$HOME/.local/bin/pi}"  # overridable for stub tests
-HYGIENE_MODEL="${HYGIENE_MODEL:-v100/queue}"  # Driver: laneproxy queue lane
-GATE_MODEL="${GATE_MODEL:-v100/queue}"        # DefendMerge tier: fresh context, same lane
+PI="${PI:-/usr/local/lib/node_modules/node/bin/pi}"  # overridable for stub tests
+HYGIENE_MODEL="${HYGIENE_MODEL:-arc-proxy/driver}"  # Driver: proxy route (e103 Bonsai > eVeles Qwen)
+GATE_MODEL="${GATE_MODEL:-arc-proxy/driver}"        # DefendMerge tier: fresh context, proxy route
 GATE_REPOS="${GATE_REPOS:-$HOME/repos/arc-skills $HOME/repos/arc-agents $HOME/.pi/agent $HOME/vault $HOME/studios/workbench}"
 STAGE_COMMITTER="nightly-self-improve"  # marks the stages' own commits for the gate
 # studios/workbench is gated because the skills the adapters edit live there
@@ -97,6 +97,12 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
   local stage="$1" repo pre n e p c who name verdict q diff touched failed added
   while read -r repo pre n; do
     name=$(basename "$repo")
+    # a moved branch (reset, checkout) has no commit range to review or revert
+    if ! git -C "$repo" merge-base --is-ancestor "$pre" HEAD; then
+      log_fail "$NIGHTLY_LOG" "gate-$stage-$name-history" 1
+      log_event "$NIGHTLY_LOG" "gate $stage: $name HEAD no longer contains $pre — NOT reviewed, nothing reverted"
+      continue
+    fi
     local -A before=() foreign=() committed=() mine=() touched=() added=()
     local undo=()
     while IFS= read -r -d '' e; do before["${e#*$'\t'}"]="${e%%$'\t'*}"; done < "${SNAP_FILE}.$n"
@@ -113,6 +119,11 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
       if [ -z "${before[$p]+x}" ]; then mine["$p"]=1
       elif [ "${before[$p]}" != "${e%%$'\t'*}" ]; then touched["$p"]=1; fi
     done < <(dirt "$repo")
+    # pre-existing dirt that is no longer dirty (discarded or stashed) is reported
+    local -A still=()
+    while IFS= read -r -d '' e; do still["${e#*$'\t'}"]=1; done < <(dirt "$repo")
+    for p in "${!before[@]}"; do [ -n "${still[$p]+x}" ] || touched["$p"]=1; done
+    [ "${#foreign[@]}" -gt 0 ] && log_event "$NIGHTLY_LOG" "gate $stage: $name ${#foreign[@]} path(s) committed without the stage's committer name, not reviewed"
     for p in "${!foreign[@]}"; do
       [ -n "${committed[$p]+x}" ] && log_event "$NIGHTLY_LOG" "gate $stage: $name $p also committed by someone else, not reverted"
       unset 'mine[$p]'
@@ -121,13 +132,14 @@ gate() {  # gate <stage> — call after run(); no-op when the stage changed noth
     [ -n "$c" ] && log_event "$NIGHTLY_LOG" "gate $stage: $name changed pre-existing dirty paths (kept, never reverted): ${c:0:300}"
     [ "${#mine[@]}" -gt 0 ] || continue
     for p in "${!mine[@]}"; do git -C "$repo" cat-file -e "$pre:$p" 2>/dev/null || added["$p"]=1; done
-    c="${!added[*]}"
+    c="${!added[*]}"; c="${c:0:2000}"  # one argv string: keep it bounded
     diff=$(git -C "$repo" --literal-pathspecs diff "$pre" -- "${!mine[@]}")
     log_event "$NIGHTLY_LOG" "gate $stage: edits in $name — dispatching DefendGate ($GATE_MODEL)"
     verdict=$(timeout 30m "$PI" -p --model "$GATE_MODEL" --tools read,bash \
       "You are an independent defense gate (DefendMerge tier, defend skill). The nightly self-heal stage '$stage' just made these edits in $repo. Contract: at most ONE narrow system improvement; no regression to documented behavior; no rule bloat.\nDIFF (truncated 20k): $(printf '%s' "$diff" | head -c 20000)\nUNTRACKED ADDED: ${c:-none}\nMandatory lenses — answer each explicitly, 'no findings' is valid per lens: (1) does it break existing documented behavior? (2) is it more than one narrow change? (3) does it contradict AGENTS.md rules? Then free attack on anything else. Your final line must be exactly: VERDICT: CLEAR  or  VERDICT: ATTACKS" \
       2>&1 < /dev/null | tail -8)  # never let pi eat the snapshot list on stdin
-    if printf '%s' "$verdict" | grep -q "VERDICT: CLEAR"; then
+    # the last non-blank line only: an echoed instruction must not pass the gate
+    if [ "$(printf '%s\n' "$verdict" | grep -v '^[[:space:]]*$' | tail -1)" = "VERDICT: CLEAR" ]; then
       log_event "$NIGHTLY_LOG" "gate $stage: $name CLEAR"
       continue
     fi
