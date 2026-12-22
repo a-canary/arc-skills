@@ -13,7 +13,8 @@ Output: one dense pipe-delimited line per gap, appended to GAP_LOG:
   YYYY-MM-DD | topic | one-line fact-the-agent-was-confused-about | session8
 Append-only: the log is the accumulating frequency signal stage 2 ranks over.
 """
-import json, re, sys, time, urllib.error, urllib.request
+import json
+import os, re, sys, time, urllib.error, urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -161,6 +162,15 @@ def is_recited_doctrine(topic: str, fact: str) -> bool:
     return any(rx.search(blob) for rx in RECITED_DOCTRINE)
 
 
+def append_gaps(path: Path, rows: list[str]) -> None:
+    """Append-only, never through a link: nightly stages can write the log's directory."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+    with os.fdopen(fd, "a") as fh:
+        if os.fstat(fd).st_nlink != 1:
+            raise OSError(f"{path} is hard-linked; not appending")
+        fh.write("\n".join(rows) + "\n")
+
+
 def main() -> int:
     sessions = yesterday_sessions()
     if not sessions:
@@ -187,8 +197,7 @@ def main() -> int:
         print(f"session={path.stem[:8]} turns={n} gaps={len(gaps)}")
 
     if rows:
-        with GAP_LOG.open("a") as fh:  # append-only
-            fh.write("\n".join(rows) + "\n")
+        append_gaps(GAP_LOG, rows)
         print(f"appended {len(rows)} gaps -> {GAP_LOG}")
     else:
         print("no agent gaps")
