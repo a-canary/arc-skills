@@ -26,7 +26,8 @@ new() {  # fresh HOME + target repo with pre-existing uncommitted work
   mkdir -p "$H/.claude/dream" "$T/shared/skills/x" "$H/logs"
   git -C "$T" init -q -b main
   git -C "$T" config user.email t@t; git -C "$T" config user.name t; git -C "$T" config core.hooksPath /dev/null
-  echo base >"$T/shared/skills/x/SKILL.md"; echo base >"$T/other.md"; echo keep >"$H/outside"
+  echo base >"$T/shared/skills/x/SKILL.md"; echo base >"$T/other.md"
+  printf -- '---\nname: f\n---\nbody\n' >"$T/shared/skills/x/F.md"; printf '!`date`\n' >"$T/shared/skills/x/I.md"; echo keep >"$H/outside"
   git -C "$T" add -A; git -C "$T" commit -qm base
   BASE=$(git -C "$T" rev-parse HEAD)
   echo dirty >>"$T/other.md"; echo untracked >"$T/untracked.txt"
@@ -66,7 +67,7 @@ refused script-edit 'echo "true" >shared/skills/x/run.sh' "$CLEAR"
 refused outside-skills 'echo new >>other.md' "$CLEAR"
 refused executable-md "$EDIT; chmod +x shared/skills/x/SKILL.md" "$CLEAR"
 refused symlink 'ln -s /etc/passwd shared/skills/x/l.md' "$CLEAR"
-refused oversize 'head -c 70000 /dev/zero | tr "\0" a >shared/skills/x/big.md' "$CLEAR"
+refused oversize 'head -c 70000 /dev/zero | tr "\0" a >>shared/skills/x/SKILL.md' "$CLEAR"
 
 new; run 'echo x >"$HOME/outside"; echo x >"$TARGET/.git"; echo x >>"$HOME/.claude/dream/proof"' "$CLEAR"
 check "sandbox: stage did run" '[ -s "$H/.claude/dream/proof" ]'
@@ -103,13 +104,33 @@ run "$EDIT; touch \"\$HOME/.claude/dream/waiting\"" "for _ in \$(seq 100); do [ 
 wait
 check "rewind: not undone" '[ "$(git -C "$T" log -1 --format=%s)" = base ] && [ "$(skill)" = base ]'
 
-refused skill-hooks 'printf "hooks:\n" >>shared/skills/x/SKILL.md' "$CLEAR"
+refused new-file 'echo new >shared/skills/x/N.md' "$CLEAR"
+refused frontmatter 'sed -i "s/name: f/name: f\nhooks: x/" shared/skills/x/F.md' "$CLEAR"
+refused frontmatter-value 'sed -i "s/name: f/name: g/" shared/skills/x/F.md' "$CLEAR"
 refused command-injection "echo '!\`id\`' >>shared/skills/x/SKILL.md" "$CLEAR"
+refused file-with-injection 'echo more >>shared/skills/x/I.md' "$CLEAR"
+new; run 'echo better >>shared/skills/x/F.md' "$CLEAR"
+check "body edit below frontmatter: merged" '! head_is_base'
 
-# a link planted by a stage must not steer the unsandboxed collector
-printf 'import pathlib\npathlib.Path.home().joinpath(".claude/dream/agent-gaps.log").open("a").write("x")\n' >"$ROOT/gaps.py"
-new; run 'ln -s "$TARGET/../outside" "$HOME/.claude/dream/agent-gaps.log"' "$CLEAR"
+# a commit that gains content on the way (hook) is judged as committed
+new; mkdir "$T/hooks"; printf '#!/bin/sh\necho x >>other.md; git add other.md\n' >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
+echo hooks/ >"$T/.git/info/exclude"; cp -r "$T/hooks" "$H/hooks"; git -C "$T" config core.hooksPath "$H/hooks"
+run "$EDIT" "$CLEAR"
+check "hook-added file: not merged" 'head_is_base && [ "$(skill)" = base ]'
+
+# a link planted by a stage must not steer the unsandboxed collector (real append function)
+cat >"$ROOT/gaps.py" <<PY
+import importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("g", "$(dirname "$SCRIPT")/extract-agent-gaps.py")
+g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+g.append_gaps(pathlib.Path.home() / ".claude/dream/agent-gaps.log", ["INJECTED"])
+PY
+new; run 'ln -s "$TARGET/../outside" "$HOME/.claude/dream/agent-gaps.log"; chmod 311 "$HOME/.claude/dream"' "$CLEAR"
+chmod 755 "$H/.claude/dream"
 check "planted link: live file untouched" '[ "$(cat "$H/outside")" = keep ]'
+check "planted link: collector refused" 'grep -q "agent-gaps exit=1" "$H/logs/nightly.log"'
+new; run ':' "$CLEAR"
+check "no link: collector appends" 'grep -q INJECTED "$H/.claude/dream/agent-gaps.log"'
 printf '' >"$ROOT/gaps.py"
 
 # no SSH keys, /var or localhost services inside; only the LLM port
