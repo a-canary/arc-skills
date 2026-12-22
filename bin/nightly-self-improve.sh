@@ -46,7 +46,7 @@ drop_wt() {
   g -C "$TARGET" worktree remove --force "$WT" >/dev/null 2>&1 || log_event "$NIGHTLY_LOG" "worktree left behind: $WT"
   WT=""
 }
-trap 'drop_wt; kill "$BRIDGE" 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'drop_wt; kill "$BRIDGE" 2>/dev/null; chmod -R u+rwX "$WORK"; rm -rf "$WORK"' EXIT
 
 # sandbox <worktree>|-- [--] <cmd...>   With a worktree, it appears at $TARGET.
 # Allowlist, not a read-only copy of the host: HOME is empty apart from what is bound
@@ -57,14 +57,13 @@ sandbox() {
     --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin
     --symlink usr/lib /lib --symlink usr/lib64 /lib64 --tmpfs "$HOME")
   local d real
-  for d in .claude .agents .bun .cargo/bin .local/bin vault studios repos; do
+  for d in .claude/skills .claude/agents .claude/projects .claude/dream .claude/CLAUDE.md .claude/settings.json \
+    .agents .bun .cargo/bin .local/bin vault studios repos; do
     [ -e "$HOME/$d" ] || continue
     real=$(readlink -f "$HOME/$d")
     args+=(--ro-bind "$real" "$real")
     [ -L "$HOME/$d" ] && args+=(--symlink "$(readlink "$HOME/$d")" "$HOME/$d")  # ~/studios, ~/repos
   done
-  [ -d "$HOME/.claude/remote" ] && args+=(--tmpfs "$HOME/.claude/remote")  # holds rpc sockets
-  [ -f "$HOME/.claude/.credentials.json" ] && args+=(--ro-bind /dev/null "$HOME/.claude/.credentials.json")
   args+=(--ro-bind "$(dirname "$PI")" "$(dirname "$PI")" --ro-bind "$TARGET" "$TARGET"
     --ro-bind "$SCRIPT_DIR/llm-bridge.py" /tmp/llm-bridge.py --bind "$WORK/llm.sock" /tmp/llm.sock)
   if [ "$1" != -- ]; then
@@ -77,14 +76,14 @@ sandbox() {
   fi
   shift
   # pi needs a writable config dir: give it a throwaway copy of the small files.
-  local cfg="$HOME/.pi/agent" copy="$WORK/pi-agent"
+  local cfg="$HOME/.pi/agent" copy
   if [ -d "$cfg" ]; then
-    rm -rf "$copy"; mkdir -p "$copy"
+    copy=$(mktemp -d "$WORK/pi.XXXXXX") || return 1
     local keep=() skip=()
     for d in sessions sessions-archive install npm git bin; do
       [ -d "$cfg/$d" ] && keep+=("$d") && skip+=("--exclude=./$d")
     done
-    tar cf - -C "$cfg" --exclude=./auth.json "${skip[@]}" . | tar xf - -C "$copy" || return 1
+    tar cf - -C "$cfg" --exclude=./auth.json --exclude='./models.json?*' "${skip[@]}" . | tar xf - -C "$copy" || return 1
     args+=(--bind "$copy" "$cfg")
     for d in "${keep[@]}"; do mkdir -p "$copy/$d"; args+=(--ro-bind "$cfg/$d" "$cfg/$d"); done
   fi

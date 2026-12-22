@@ -27,7 +27,8 @@ new() {  # fresh HOME + target repo with pre-existing uncommitted work
   git -C "$T" init -q -b main
   git -C "$T" config user.email t@t; git -C "$T" config user.name t; git -C "$T" config core.hooksPath /dev/null
   echo base >"$T/shared/skills/x/SKILL.md"; echo base >"$T/other.md"
-  printf -- '---\nname: f\n---\nbody\n' >"$T/shared/skills/x/F.md"; printf '!`date`\n' >"$T/shared/skills/x/I.md"; echo keep >"$H/outside"
+  printf -- '---\nname: f\n---\nbody\n' >"$T/shared/skills/x/F.md"; printf '!`date`\n' >"$T/shared/skills/x/I.md"
+  printf -- '---\nname: u\nbody\n' >"$T/shared/skills/x/U.md"; echo keep >"$H/outside"
   git -C "$T" add -A; git -C "$T" commit -qm base
   BASE=$(git -C "$T" rev-parse HEAD)
   echo dirty >>"$T/other.md"; echo untracked >"$T/untracked.txt"
@@ -167,6 +168,23 @@ run "for h in pre-commit post-index-change post-commit; do printf '#!/bin/sh\nto
 check "hooks: stage-written hooks never run on the host" '[ ! -e "$H/pwned" ]'
 refused frontmatter-loose 'sed -i "1s/^/--- \nhooks: x\n--- \n/" shared/skills/x/SKILL.md' "$CLEAR"
 refused nul-byte 'printf "a\0b\n" >>shared/skills/x/SKILL.md' "$CLEAR"
+
+refused carriage-return 'printf "x\r\n" >>shared/skills/x/SKILL.md' "$CLEAR"
+refused byte-order-mark 'sed -i "1s/^/\xEF\xBB\xBF/" shared/skills/x/SKILL.md' "$CLEAR"
+refused unterminated-frontmatter 'echo more >>shared/skills/x/U.md' "$CLEAR"
+
+# whatever a stage leaves in its pi config, even undeletable, the reviewer never sees it
+new; mkdir -p "$H/.pi/agent"; echo k >"$H/.pi/agent/models.json"; echo k >"$H/.pi/agent/models.json.bak"
+run "mkdir \$HOME/.pi/agent/sub; echo x >\$HOME/.pi/agent/sub/poison; chmod 500 \$HOME/.pi/agent/sub; [ -e \$HOME/.pi/agent/models.json.bak ] && echo SAW-BACKUP; $EDIT" \
+  '[ -e $HOME/.pi/agent/sub/poison ] && echo POISONED; echo "VERDICT: CLEAR"'
+check "reviewer config: clean" '! grep -q POISONED "$H/logs/dream.log" && grep -q STUB-REVIEWED "$H/logs/dream.log"'
+check "reviewer config: no key backups inside" '! grep -q SAW-BACKUP "$H/logs/dream.log"'
+check "reviewer config: copies removed" '[ -z "$(ls -d "$H"/logs/work.* 2>/dev/null)" ]'
+
+echo old >"$ROOT/log"; ln "$ROOT/log" "$ROOT/log2"
+check "collector: hard-linked log refused" '! python3 -c "import importlib.util,pathlib,sys
+s=importlib.util.spec_from_file_location(\"g\",sys.argv[1]); g=importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g.append_gaps(pathlib.Path(sys.argv[2]),[\"x\"])" "$(dirname "$SCRIPT")/extract-agent-gaps.py" "$ROOT/log" 2>/dev/null && [ "$(cat "$ROOT/log2")" = old ]'
 
 echo "failures: $fails"
 [ "$fails" -eq 0 ]
