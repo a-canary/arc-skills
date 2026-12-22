@@ -38,10 +38,12 @@ LLM_PORT="${LLM_PORT:-8099}"
 python3 "$SCRIPT_DIR/llm-bridge.py" host "$WORK/llm.sock" "$LLM_PORT" 9>&- &
 BRIDGE=$!
 for _ in $(seq 50); do [ -S "$WORK/llm.sock" ] && break; sleep 0.1; done
+# Host git calls on stage output run with no hooks: a hook could execute files the stage wrote.
+g() { git -c core.hooksPath=/dev/null "$@"; }
 WT=""
 drop_wt() {
   [ -n "$WT" ] || return 0
-  git -C "$TARGET" worktree remove --force "$WT" >/dev/null 2>&1 || log_event "$NIGHTLY_LOG" "worktree left behind: $WT"
+  g -C "$TARGET" worktree remove --force "$WT" >/dev/null 2>&1 || log_event "$NIGHTLY_LOG" "worktree left behind: $WT"
   WT=""
 }
 trap 'drop_wt; kill "$BRIDGE" 2>/dev/null; rm -rf "$WORK"' EXIT
@@ -55,13 +57,14 @@ sandbox() {
     --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin
     --symlink usr/lib /lib --symlink usr/lib64 /lib64 --tmpfs "$HOME")
   local d real
-  for d in .claude .agents .bun .cargo .local/bin vault studios repos; do
+  for d in .claude .agents .bun .cargo/bin .local/bin vault studios repos; do
     [ -e "$HOME/$d" ] || continue
     real=$(readlink -f "$HOME/$d")
     args+=(--ro-bind "$real" "$real")
     [ -L "$HOME/$d" ] && args+=(--symlink "$(readlink "$HOME/$d")" "$HOME/$d")  # ~/studios, ~/repos
   done
   [ -d "$HOME/.claude/remote" ] && args+=(--tmpfs "$HOME/.claude/remote")  # holds rpc sockets
+  [ -f "$HOME/.claude/.credentials.json" ] && args+=(--ro-bind /dev/null "$HOME/.claude/.credentials.json")
   args+=(--ro-bind "$(dirname "$PI")" "$(dirname "$PI")" --ro-bind "$TARGET" "$TARGET"
     --ro-bind "$SCRIPT_DIR/llm-bridge.py" /tmp/llm-bridge.py --bind "$WORK/llm.sock" /tmp/llm.sock)
   if [ "$1" != -- ]; then
@@ -81,7 +84,7 @@ sandbox() {
     for d in sessions sessions-archive install npm git bin; do
       [ -d "$cfg/$d" ] && keep+=("$d") && skip+=("--exclude=./$d")
     done
-    tar cf - -C "$cfg" "${skip[@]}" . | tar xf - -C "$copy" || return 1
+    tar cf - -C "$cfg" --exclude=./auth.json "${skip[@]}" . | tar xf - -C "$copy" || return 1
     args+=(--bind "$copy" "$cfg")
     for d in "${keep[@]}"; do mkdir -p "$copy/$d"; args+=(--ro-bind "$cfg/$d" "$cfg/$d"); done
   fi
@@ -109,16 +112,14 @@ frontmatter() { awk 'NR==1 && $0!="---" {exit} {print} NR>1 && $0=="---" {exit}'
 # TARGET to it. Returns 1 if refused. Sets reason (the caller's local).
 land() {
   local stage="$1" base="$2" patch="$WORK/$1.patch" raw bad sha keep rc path body
-  git -C "$WT" add -A >/dev/null 2>&1 || { reason="git add failed"; return 1; }
-  git -C "$WT" diff --cached --quiet && return 0  # nothing changed
-  # hooks run on the host with cwd in the worktree: drop ignored files the review never saw
-  git -C "$WT" clean -ffdxq || { reason="worktree clean failed"; return 1; }
-  git -C "$WT" commit -q -m "nightly($stage): self-improvement" >/dev/null 2>&1 || { reason="commit failed"; return 1; }
-  # everything below reads the commit that would be merged, so hooks cannot slip anything past
-  sha=$(git -C "$WT" rev-parse HEAD)
-  [ "$(git -C "$WT" rev-list --parents -n1 "$sha")" = "$sha $base" ] || { reason="not exactly one commit on main"; return 1; }
-  raw=$(git -C "$WT" diff --raw --no-renames "$base" "$sha") && [ -n "$raw" ] || { reason="git diff failed"; return 1; }
-  git -C "$WT" diff --no-ext-diff --no-textconv --no-renames --text "$base" "$sha" >"$patch" || { reason="git diff failed"; return 1; }
+  g -C "$WT" add -A >/dev/null 2>&1 || { reason="git add failed"; return 1; }
+  g -C "$WT" diff --cached --quiet && return 0  # nothing changed
+  g -C "$WT" commit -q -m "nightly($stage): self-improvement" >/dev/null 2>&1 || { reason="commit failed"; return 1; }
+  # everything below reads the commit that would be merged
+  sha=$(g -C "$WT" rev-parse HEAD)
+  [ "$(g -C "$WT" rev-list --parents -n1 "$sha")" = "$sha $base" ] || { reason="not exactly one commit on main"; return 1; }
+  raw=$(g -C "$WT" diff --raw --no-renames "$base" "$sha") && [ -n "$raw" ] || { reason="git diff failed"; return 1; }
+  g -C "$WT" diff --no-ext-diff --no-textconv --no-renames --text "$base" "$sha" >"$patch" || { reason="git diff failed"; return 1; }
   keep="$LOG_DIR/rejected/$(date +%Y%m%dT%H%M%S)-$stage.patch"
   cp "$patch" "$keep"
   bad=$(printf '%s\n' "$raw" | grep -vP '^:100644 100644 [0-9a-f.]+ [0-9a-f.]+ M\tshared/skills/[A-Za-z0-9._/-]+\.md$')
@@ -126,19 +127,22 @@ land() {
   [ "$rc" -le 1 ] || { reason="path filter failed"; return 1; }
   [ -z "$bad" ] || { reason="not an edit of an existing shared/skills/*.md: $(printf '%s' "$bad" | cut -f2 | head -5 | tr '\n' ' ')"; return 1; }
   while IFS=$'\t' read -r _ path; do
-    body=$(git -C "$WT" show "$sha:$path") || { reason="cannot read $path"; return 1; }
+    body=$(g -C "$WT" show "$sha:$path") || { reason="cannot read $path"; return 1; }
+    [ "$(printf '%s\n' "$body" | head -n1 | grep '^---')" = "$(g -C "$WT" show "$base:$path" | head -n1 | grep '^---')" ] \
+      || { reason="$path frontmatter opener changed"; return 1; }
     printf '%s\n' "$body" | grep -qE '!`|```!|~~~!|'$'\r''|^'$'\xEF\xBB\xBF'
     rc=$?
     [ "$rc" -eq 1 ] || { reason="$path has command injection, CR or BOM"; return 1; }
-    [ "$(printf '%s\n' "$body" | frontmatter)" = "$(git -C "$WT" show "$base:$path" | frontmatter)" ] \
+    [ "$(printf '%s\n' "$body" | frontmatter)" = "$(g -C "$WT" show "$base:$path" | frontmatter)" ] \
       || { reason="$path frontmatter changed"; return 1; }
   done <<<"$raw"
+  [ "$(tr -d '\0' <"$patch" | wc -c)" = "$(wc -c <"$patch")" ] || { reason="diff contains NUL bytes"; return 1; }
   [ "$(wc -c <"$patch")" -le "$MAX_DIFF" ] || { reason="diff over $MAX_DIFF bytes"; return 1; }
   log_event "$NIGHTLY_LOG" "gate $stage: reviewing ($GATE_MODEL)"
   review "$stage" "$patch" >>"$LOG_DIR/$stage.log" 2>&1 || { reason="review did not return CLEAR"; return 1; }
-  [ "$(git -C "$TARGET" symbolic-ref -q --short HEAD)" = main ] && [ "$(git -C "$TARGET" rev-parse HEAD)" = "$base" ] \
+  [ "$(g -C "$TARGET" symbolic-ref -q --short HEAD)" = main ] && [ "$(g -C "$TARGET" rev-parse HEAD)" = "$base" ] \
     || { reason="main moved or TARGET left it during the run"; return 1; }
-  git -C "$TARGET" merge -q --ff-only "$sha" >>"$LOG_DIR/$stage.log" 2>&1 || { reason="fast-forward refused (TARGET moved or has uncommitted work there)"; return 1; }
+  g -C "$TARGET" merge -q --ff-only "$sha" >>"$LOG_DIR/$stage.log" 2>&1 || { reason="fast-forward refused (TARGET moved or has uncommitted work there)"; return 1; }
   rm -f "$keep"
   reason="merged $sha"
 }
@@ -149,12 +153,12 @@ stage() {
   echo "== $(date -Is) /$*" >>"$LOG_DIR/$name.log"
   WT="$WORK/wt-$name"
   # the base is main itself, so a fast-forward can only add the one reviewed commit
-  if ! base=$(git -C "$TARGET" rev-parse --verify -q refs/heads/main) \
-    || [ "$(git -C "$TARGET" symbolic-ref -q --short HEAD)" != main ]; then
+  if ! base=$(g -C "$TARGET" rev-parse --verify -q refs/heads/main) \
+    || [ "$(g -C "$TARGET" symbolic-ref -q --short HEAD)" != main ]; then
     WT=""; log_event "$NIGHTLY_LOG" "gate $name: skipped — TARGET is not on main"
     log_fail "$NIGHTLY_LOG" "gate-$name" 1; return
   fi
-  if ! git -C "$TARGET" worktree add -q --detach "$WT" "$base" >>"$LOG_DIR/$name.log" 2>&1; then
+  if ! g -C "$TARGET" worktree add -q --detach "$WT" "$base" >>"$LOG_DIR/$name.log" 2>&1; then
     WT=""; log_fail "$NIGHTLY_LOG" "$name-worktree" 1; return
   fi
   # 240m: slow local lane. dream is incremental, so a killed run resumes next night.

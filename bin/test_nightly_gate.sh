@@ -112,11 +112,11 @@ refused file-with-injection 'echo more >>shared/skills/x/I.md' "$CLEAR"
 new; run 'echo better >>shared/skills/x/F.md' "$CLEAR"
 check "body edit below frontmatter: merged" '! head_is_base'
 
-# a commit that gains content on the way (hook) is judged as committed
+# a commit hook would add an unreviewed file
 new; mkdir "$T/hooks"; printf '#!/bin/sh\necho x >>other.md; git add other.md\n' >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
 echo hooks/ >"$T/.git/info/exclude"; cp -r "$T/hooks" "$H/hooks"; git -C "$T" config core.hooksPath "$H/hooks"
 run "$EDIT" "$CLEAR"
-check "hook-added file: not merged" 'head_is_base && [ "$(skill)" = base ]'
+check "configured hook: not run, only the reviewed edit merged" '[ "$(git -C "$T" diff --name-only "$BASE" HEAD)" = shared/skills/x/SKILL.md ]'
 
 # a link planted by a stage must not steer the unsandboxed collector (real append function)
 cat >"$ROOT/gaps.py" <<PY
@@ -151,21 +151,22 @@ check "sandbox: only the LLM port, no keys or /var" '[ "$(cat "$H/.claude/dream/
 # production layout: pi config and sessions, ~/.cache, a nested checkout, LOG_DIR under ~/.cache
 new
 mkdir -p "$H/.pi/agent/sessions" "$H/.cache/hyg" "$T/repos/nested"
-echo secret >"$H/.pi/agent/auth.json"; echo past >"$H/.pi/agent/sessions/s"; echo n >"$T/repos/nested/f"
+echo secret >"$H/.pi/agent/models.json"; echo token >"$H/.pi/agent/auth.json"; echo token >"$H/.claude/.credentials.json"; echo past >"$H/.pi/agent/sessions/s"; echo n >"$T/repos/nested/f"
 echo 'repos/' >"$T/.gitignore"; git -C "$T" add .gitignore; git -C "$T" commit -qm ignore; BASE=$(git -C "$T" rev-parse HEAD)
 HOME="$H" TARGET="$T" LOG_DIR="$H/.cache/hyg" PI="$ROOT/bin/pi" GAPS="$ROOT/gaps.py" REVIEW="$CLEAR" \
-  STAGE="cat \$HOME/.pi/agent/auth.json \$HOME/.pi/agent/sessions/s repos/nested/f >\$HOME/.claude/dream/seen; echo x >\$HOME/.pi/agent/auth.json; echo x >repos/nested/f; $EDIT" \
+  STAGE="cat \$HOME/.claude/.credentials.json \$HOME/.pi/agent/auth.json \$HOME/.pi/agent/models.json \$HOME/.pi/agent/sessions/s repos/nested/f >\$HOME/.claude/dream/seen; echo x >\$HOME/.pi/agent/models.json; echo x >repos/nested/f; $EDIT" \
   bash "$SCRIPT" >"$H/out" 2>&1
 check "layout: stage sees config, sessions, nested checkout" '[ "$(cat "$H/.claude/dream/seen")" = "$(printf "secret\npast\nn")" ]'
-check "layout: real config and nested checkout unchanged" '[ "$(cat "$H/.pi/agent/auth.json")" = secret ] && [ "$(cat "$T/repos/nested/f")" = n ]'
+check "layout: real config and nested checkout unchanged" '[ "$(cat "$H/.pi/agent/models.json")" = secret ] && [ "$(cat "$T/repos/nested/f")" = n ]'
 check "layout: merged, config copy removed" '! head_is_base && [ -z "$(ls -d "$H"/.cache/hyg/work.* 2>/dev/null)" ]'
 
-# a hook living in the worktree must not pick up ignored files the stage wrote
-new; mkdir "$T/hooks"; printf '#!/bin/sh\n[ ! -x ignored.sh ] || ./ignored.sh\n' >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
-echo ignored.sh >"$T/.gitignore"; git -C "$T" add hooks .gitignore; git -C "$T" commit -qm hooks
-git -C "$T" config core.hooksPath hooks
-run "printf '#!/bin/sh\ntouch $H/pwned\n' >ignored.sh; chmod +x ignored.sh; $EDIT" "$CLEAR"
-check "hooks: ignored stage files never run on the host" '[ ! -e "$H/pwned" ] && skill | grep -q better'
+# a tracked hook the stage rewrites (relative hooksPath) must never run on the host
+new; mkdir "$T/hooks"; printf '#!/bin/sh\ntrue\n' >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
+git -C "$T" add hooks; git -C "$T" commit -qm hooks; git -C "$T" config core.hooksPath hooks
+run "for h in pre-commit post-index-change post-commit; do printf '#!/bin/sh\ntouch $H/pwned\n' >hooks/\$h; chmod +x hooks/\$h; done; $EDIT" "$CLEAR"
+check "hooks: stage-written hooks never run on the host" '[ ! -e "$H/pwned" ]'
+refused frontmatter-loose 'sed -i "1s/^/--- \nhooks: x\n--- \n/" shared/skills/x/SKILL.md' "$CLEAR"
+refused nul-byte 'printf "a\0b\n" >>shared/skills/x/SKILL.md' "$CLEAR"
 
 echo "failures: $fails"
 [ "$fails" -eq 0 ]
