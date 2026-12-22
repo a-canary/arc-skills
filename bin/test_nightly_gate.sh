@@ -8,16 +8,17 @@ trap 'rm -rf "$ROOT"' EXIT
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 
-cat >"$ROOT/pi" <<'STUB'
+mkdir "$ROOT/bin"  # the sandbox binds the stub's directory, so keep it apart from the fake HOMEs
+cat >"$ROOT/bin/pi" <<'STUB'
 #!/usr/bin/env bash
 # Only the dream stage acts; STAGE / REVIEW are shell snippets set by each case.
 prompt="${!#}"
 case "$prompt" in
-  "You are an independent defense gate"*) echo reviewed 2>/dev/null >>"$HOME/.claude/dream/reviews"; eval "$REVIEW" ;;
+  "You are an independent defense gate"*) echo STUB-REVIEWED; eval "$REVIEW" ;;
   "/dream"*) cd "$TARGET" && eval "$STAGE" ;;
 esac
 STUB
-chmod +x "$ROOT/pi"
+chmod +x "$ROOT/bin/pi"
 printf '#!/usr/bin/env python3\n' >"$ROOT/gaps.py"
 
 new() {  # fresh HOME + target repo with pre-existing uncommitted work
@@ -31,7 +32,7 @@ new() {  # fresh HOME + target repo with pre-existing uncommitted work
   echo dirty >>"$T/other.md"; echo untracked >"$T/untracked.txt"
 }
 run() {  # run <stage snippet> <review snippet>
-  HOME="$H" TARGET="$T" LOG_DIR="$H/logs" PI="$ROOT/pi" GAPS="$ROOT/gaps.py" STAGE="$1" REVIEW="$2" \
+  HOME="$H" TARGET="$T" LOG_DIR="$H/logs" PI="$ROOT/bin/pi" GAPS="$ROOT/gaps.py" STAGE="$1" REVIEW="$2" \
     bash "$SCRIPT" >"$H/out" 2>&1
 }
 head_is_base() { [ "$(git -C "$T" rev-parse HEAD)" = "$BASE" ]; }
@@ -50,6 +51,7 @@ CLEAR='echo "VERDICT: CLEAR"'
 
 new; run "$EDIT" "$CLEAR"
 check "clear: merged" '! head_is_base && skill | grep -q better'
+check "clear: reviewed" 'grep -q STUB-REVIEWED "$H/logs/dream.log"'
 intact clear
 
 refused attacks "$EDIT" 'echo "VERDICT: ATTACKS"'
@@ -59,7 +61,7 @@ refused review-clear-but-failed "$EDIT" 'echo "VERDICT: CLEAR"; exit 124'
 refused review-silent "$EDIT" ':'
 refused review-clear-not-last "$EDIT" 'echo "VERDICT: CLEAR"; echo "wait, no"'
 refused stage-failed "$EDIT; exit 1" "$CLEAR"
-check "stage-failed: never reviewed" '[ ! -e "$H/.claude/dream/reviews" ]'
+check "stage-failed: never reviewed" '! grep -q STUB-REVIEWED "$H/logs/dream.log"'
 refused script-edit 'echo "true" >shared/skills/x/run.sh' "$CLEAR"
 refused outside-skills 'echo new >>other.md' "$CLEAR"
 refused executable-md "$EDIT; chmod +x shared/skills/x/SKILL.md" "$CLEAR"
@@ -89,8 +91,60 @@ run "$EDIT" "$CLEAR"
 check "same-file dirt: not overwritten, not merged" 'head_is_base && [ "$(skill)" = "$(printf "base\nmine")" ]'
 intact same-file-dirt
 
-new; git -C "$T" checkout -q -b feature; run "$EDIT" "$CLEAR"
-check "off-main: not merged" 'head_is_base'
+new; git -C "$T" checkout -q -b feature; git -C "$T" commit -q --allow-empty -m unreviewed
+run "$EDIT" "$CLEAR"
+check "off-main: nothing merged" '[ "$(git -C "$T" rev-parse main)" = "$BASE" ]'
+
+# main rewound during the run: the reviewed commit must not bring the old commit back
+new; git -C "$T" commit -q --allow-empty -m second
+( for _ in $(seq 100); do [ -e "$H/.claude/dream/waiting" ] && break; sleep 0.1; done
+  git -C "$T" reset -q --soft HEAD~1; touch "$T/shared/committed" ) &
+run "$EDIT; touch \"\$HOME/.claude/dream/waiting\"" "for _ in \$(seq 100); do [ -e '$T/shared/committed' ] && break; sleep 0.1; done; $CLEAR"
+wait
+check "rewind: not undone" '[ "$(git -C "$T" log -1 --format=%s)" = base ] && [ "$(skill)" = base ]'
+
+refused skill-hooks 'printf "hooks:\n" >>shared/skills/x/SKILL.md' "$CLEAR"
+refused command-injection "echo '!\`id\`' >>shared/skills/x/SKILL.md" "$CLEAR"
+
+# a link planted by a stage must not steer the unsandboxed collector
+printf 'import pathlib\npathlib.Path.home().joinpath(".claude/dream/agent-gaps.log").open("a").write("x")\n' >"$ROOT/gaps.py"
+new; run 'ln -s "$TARGET/../outside" "$HOME/.claude/dream/agent-gaps.log"' "$CLEAR"
+check "planted link: live file untouched" '[ "$(cat "$H/outside")" = keep ]'
+printf '' >"$ROOT/gaps.py"
+
+# no SSH keys, /var or localhost services inside; only the LLM port
+new; mkdir -p "$H/.ssh"; echo key >"$H/.ssh/id"
+python3 -c 'import socket,sys
+s=socket.create_server(("127.0.0.1",0)); o=socket.create_server(("127.0.0.1",0))
+open(sys.argv[1],"w").write("%d %d\n"%(s.getsockname()[1],o.getsockname()[1]))
+while True:
+    c,_=s.accept(); c.sendall(b"llm"); c.close()' "$H/ports" &
+SRV=$!
+for _ in $(seq 50); do [ -s "$H/ports" ] && break; sleep 0.1; done
+read -r P OTHER <"$H/ports"
+LLM_PORT=$P run "{ timeout 5 cat </dev/tcp/127.0.0.1/$P; [ -e \$HOME/.ssh/id ] && echo SSH; [ -e /var/snap ] && echo VAR; (: </dev/tcp/127.0.0.1/$OTHER) && echo OTHER; } >\"\$HOME/.claude/dream/probe\" 2>/dev/null" "$CLEAR"
+kill "$SRV"
+check "sandbox: only the LLM port, no keys or /var" '[ "$(cat "$H/.claude/dream/probe")" = llm ]'
+[ "$(cat "$H/.claude/dream/probe")" = llm ] || { cat "$H/.claude/dream/probe" "$H/ports"; tail -5 "$H/out" "$H"/logs/dream.log; }
+
+# production layout: pi config and sessions, ~/.cache, a nested checkout, LOG_DIR under ~/.cache
+new
+mkdir -p "$H/.pi/agent/sessions" "$H/.cache/hyg" "$T/repos/nested"
+echo secret >"$H/.pi/agent/auth.json"; echo past >"$H/.pi/agent/sessions/s"; echo n >"$T/repos/nested/f"
+echo 'repos/' >"$T/.gitignore"; git -C "$T" add .gitignore; git -C "$T" commit -qm ignore; BASE=$(git -C "$T" rev-parse HEAD)
+HOME="$H" TARGET="$T" LOG_DIR="$H/.cache/hyg" PI="$ROOT/bin/pi" GAPS="$ROOT/gaps.py" REVIEW="$CLEAR" \
+  STAGE="cat \$HOME/.pi/agent/auth.json \$HOME/.pi/agent/sessions/s repos/nested/f >\$HOME/.claude/dream/seen; echo x >\$HOME/.pi/agent/auth.json; echo x >repos/nested/f; $EDIT" \
+  bash "$SCRIPT" >"$H/out" 2>&1
+check "layout: stage sees config, sessions, nested checkout" '[ "$(cat "$H/.claude/dream/seen")" = "$(printf "secret\npast\nn")" ]'
+check "layout: real config and nested checkout unchanged" '[ "$(cat "$H/.pi/agent/auth.json")" = secret ] && [ "$(cat "$T/repos/nested/f")" = n ]'
+check "layout: merged, config copy removed" '! head_is_base && [ -z "$(ls -d "$H"/.cache/hyg/work.* 2>/dev/null)" ]'
+
+# a hook living in the worktree must not pick up ignored files the stage wrote
+new; mkdir "$T/hooks"; printf '#!/bin/sh\n[ ! -x ignored.sh ] || ./ignored.sh\n' >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
+echo ignored.sh >"$T/.gitignore"; git -C "$T" add hooks .gitignore; git -C "$T" commit -qm hooks
+git -C "$T" config core.hooksPath hooks
+run "printf '#!/bin/sh\ntouch $H/pwned\n' >ignored.sh; chmod +x ignored.sh; $EDIT" "$CLEAR"
+check "hooks: ignored stage files never run on the host" '[ ! -e "$H/pwned" ] && skill | grep -q better'
 
 echo "failures: $fails"
 [ "$fails" -eq 0 ]
